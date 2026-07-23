@@ -1,0 +1,59 @@
+services:
+  - type: web
+    name: agroloxify-api
+    runtime: python
+    plan: starter                     # PAID from day one — no free-tier repeat
+    buildCommand: pip install -e .
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_SYNC
+        sync: false
+      - key: APP_SECRET_KEY
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: agroloxify-redis
+          property: connectionString
+
+  - type: worker
+    name: agroloxify-worker
+    runtime: python
+    plan: starter
+    buildCommand: pip install -e .
+    startCommand: celery -A app.workers.celery_app worker -B --loglevel=info
+    envVars:
+      - fromGroup: agroloxify-shared
+
+  - type: keyvalue
+    name: agroloxify-redis
+    plan: starter
+    ipAllowList: []
+
+envVarGroups:
+  - name: agroloxify-shared
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_SYNC
+        sync: false
+      - key: APP_SECRET_KEY
+        sync: false
+      - key: SH_CLIENT_ID
+        sync: false
+      - key: SH_CLIENT_SECRET
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false

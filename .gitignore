@@ -1,0 +1,59 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+.installed.cfg
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- Env / secrets ---
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# --- Tooling ---
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+*.cover
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# --- Docker / local infra ---
+.docker/
+postgres-data/
+
+# --- Alembic ---
+# (keep migrations/versions/*.py in git; ignore only stray artifacts)
+
+# --- Media / uploads (local dev only) ---
+uploads/
+media_local/
+
+# --- Logs ---
+*.log
+logs/
+
+# --- OS ---
+Thumbs.db

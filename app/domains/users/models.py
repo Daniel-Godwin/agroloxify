@@ -1,0 +1,41 @@
+from enum import StrEnum
+from uuid import UUID
+
+from sqlalchemy import Boolean, ForeignKey, String
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+from app.core.models import TimestampMixin, UUIDPkMixin
+
+
+class UserRole(StrEnum):
+    OWNER = "owner"
+    MANAGER = "manager"
+    WORKER = "worker"
+
+
+class User(UUIDPkMixin, TimestampMixin, Base):
+    """Any human interacting with a farm.
+
+    Owner accounts are created via signup and may have farm_id NULL until they
+    create their first farm. Manager and worker accounts are provisioned by the
+    owner and always carry farm_id.
+    """
+
+    __tablename__ = "users"
+
+    farm_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("farms.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    email: Mapped[str | None] = mapped_column(String(320), unique=True, index=True)
+    phone: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    role: Mapped[UserRole] = mapped_column(String(20), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    language: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
+    whatsapp_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

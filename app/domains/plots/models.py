@@ -1,0 +1,32 @@
+from datetime import date
+
+from geoalchemy2 import Geometry
+from sqlalchemy import Boolean, Date, Float, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+from app.core.models import TenantScopedMixin, TimestampMixin, UUIDPkMixin
+
+
+class Plot(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base):
+    """A managed area of the farm with an explicit polygon boundary.
+
+    - `boundary` is a PostGIS Polygon in WGS84 (SRID 4326)
+    - `area_ha` is derived from ST_Area(geography(boundary)) at write time
+    - Plots are the unit of assignment, geofence check, and satellite observation
+    """
+
+    __tablename__ = "plots"
+
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    crop: Mapped[str | None] = mapped_column(String(80))
+    planted_at: Mapped[date | None] = mapped_column(Date)
+    expected_harvest_at: Mapped[date | None] = mapped_column(Date)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Polygon geometry, WGS84
+    boundary: Mapped[str] = mapped_column(
+        Geometry(geometry_type="POLYGON", srid=4326, spatial_index=True),
+        nullable=False,
+    )
+    area_ha: Mapped[float] = mapped_column(Float, nullable=False)

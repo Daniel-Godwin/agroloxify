@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: agrolox-postgres
+    environment:
+      POSTGRES_USER: agrolox
+      POSTGRES_PASSWORD: agrolox
+      POSTGRES_DB: agroloxify
+    ports:
+      - "5432:5432"
+    volumes:
+      - agrolox_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agrolox -d agroloxify"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: agrolox-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  agrolox_pg:
