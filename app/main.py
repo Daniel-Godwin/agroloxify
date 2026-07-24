@@ -13,6 +13,7 @@ from app import __version__
 from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.logging import configure_logging, log
+from app.domains.farms.router import router as farms_router
 from app.domains.plots.router import router as plots_router
 from app.domains.users.router import auth_router, router as users_router
 
@@ -58,6 +59,7 @@ async def health() -> dict[str, str]:
 API_PREFIX = "/api/v1"
 app.include_router(auth_router, prefix=API_PREFIX)
 app.include_router(users_router, prefix=API_PREFIX)
+app.include_router(farms_router, prefix=API_PREFIX)
 app.include_router(plots_router, prefix=API_PREFIX)
 # TODO wire remaining domain routers as they are implemented:
-#   farms, tasks, activities, media, expenses, satellite, verification
+#   tasks, activities, media, expenses, satellite, verification

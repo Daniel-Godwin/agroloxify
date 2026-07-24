@@ -31,10 +31,15 @@ def test_app_imports_and_routes_are_registered() -> None:
     assert "/api/v1/auth/register" in paths
     assert "/api/v1/auth/login" in paths
     assert "/api/v1/auth/refresh" in paths
+    assert "/api/v1/auth/reissue" in paths
 
     # Users
     assert "/api/v1/users/me" in paths
     assert "/api/v1/users" in paths
+
+    # Farms
+    assert "/api/v1/farms" in paths
+    assert "/api/v1/farms/me" in paths
 
     # Plots
     assert "/api/v1/plots" in paths

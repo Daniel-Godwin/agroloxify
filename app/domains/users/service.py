@@ -137,6 +137,20 @@ class UserService:
             )
         )
 
+    async def reissue_access_token(self, *, user_id: UUID) -> AccessTokenOnly:
+        """Issue a fresh access token for the current user, reflecting any
+        changes to farm binding, role, or active status. Callers use this after
+        creating a farm so the new farm_id claim shows up without a full
+        logout/login cycle."""
+        user = await self.repo.get(user_id)
+        if user is None or not user.is_active:
+            raise AuthenticationError("Account no longer valid")
+        return AccessTokenOnly(
+            access_token=create_access_token(
+                user_id=user.id, farm_id=user.farm_id, role=user.role.value
+            )
+        )
+
     # ---------- read / update ----------
 
     async def get_self(self, user_id: UUID) -> User:

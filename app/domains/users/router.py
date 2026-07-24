@@ -54,6 +54,17 @@ async def refresh(payload: RefreshRequest, session: SessionDep) -> AccessTokenOn
     return await svc.refresh(refresh_token=payload.refresh_token)
 
 
+@auth_router.post("/reissue", response_model=AccessTokenOnly)
+async def reissue(session: SessionDep, user: CurrentUserDep) -> AccessTokenOnly:
+    """Reissue an access token reflecting the caller's current farm binding.
+
+    Called immediately after `POST /farms` so the new farm_id claim takes
+    effect without requiring the client to re-login.
+    """
+    svc = UserService(session)
+    return await svc.reissue_access_token(user_id=user.id)
+
+
 # ---------- /users ----------
 
 router = APIRouter(prefix="/users", tags=["users"])
