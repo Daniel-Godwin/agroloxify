@@ -19,7 +19,7 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS postgis;")
-    op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto;")  # gen_random_uuid()
+    op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto;")
 
 
 def downgrade() -> None:
