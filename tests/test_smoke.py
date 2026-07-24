@@ -45,6 +45,11 @@ def test_app_imports_and_routes_are_registered() -> None:
     assert "/api/v1/plots" in paths
     assert "/api/v1/plots/{plot_id}" in paths
 
+    # Media
+    assert "/api/v1/media/upload-intent" in paths
+    assert "/api/v1/media/{media_id}/finalize" in paths
+    assert "/api/v1/media/{media_id}" in paths
+
 
 def test_openapi_schema_generates() -> None:
     """Guards against Pydantic model mistakes that only surface at schema time."""
