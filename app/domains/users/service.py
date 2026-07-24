@@ -116,7 +116,7 @@ class UserService:
 
         return TokenPair(
             access_token=create_access_token(
-                user_id=user.id, farm_id=user.farm_id, role=user.role.value
+                user_id=user.id, farm_id=user.farm_id, role=str(user.role)
             ),
             refresh_token=create_refresh_token(user_id=user.id),
         )
@@ -133,7 +133,7 @@ class UserService:
 
         return AccessTokenOnly(
             access_token=create_access_token(
-                user_id=user.id, farm_id=user.farm_id, role=user.role.value
+                user_id=user.id, farm_id=user.farm_id, role=str(user.role)
             )
         )
 
@@ -147,7 +147,7 @@ class UserService:
             raise AuthenticationError("Account no longer valid")
         return AccessTokenOnly(
             access_token=create_access_token(
-                user_id=user.id, farm_id=user.farm_id, role=user.role.value
+                user_id=user.id, farm_id=user.farm_id, role=str(user.role)
             )
         )
 

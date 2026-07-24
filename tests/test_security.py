@@ -102,6 +102,15 @@ def test_malformed_token_raises_authentication_error() -> None:
         decode_token("this-is-not-a-jwt")
 
 
+def test_access_token_accepts_string_role_from_hydrated_db_row() -> None:
+    """Regression test: SQLAlchemy hydrates the role column as a plain string,
+    not a UserRole enum. create_access_token must accept plain strings for role.
+    Previously we called .value on it, which crashed at runtime."""
+    token = create_access_token(user_id=uuid4(), farm_id=None, role="owner")
+    payload = decode_token(token)
+    assert payload["role"] == "owner"
+
+
 def test_tampered_token_is_rejected() -> None:
     token = create_access_token(user_id=uuid4(), farm_id=None, role="owner")
     # Corrupt the signature segment (last of three dot-separated parts) by
