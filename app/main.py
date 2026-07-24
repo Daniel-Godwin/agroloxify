@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.exceptions import AppError
 from app.core.logging import configure_logging, log
 from app.domains.plots.router import router as plots_router
+from app.domains.users.router import auth_router, router as users_router
 
 
 @asynccontextmanager
@@ -55,6 +56,8 @@ async def health() -> dict[str, str]:
 
 # --- Domain routers ---
 API_PREFIX = "/api/v1"
+app.include_router(auth_router, prefix=API_PREFIX)
+app.include_router(users_router, prefix=API_PREFIX)
 app.include_router(plots_router, prefix=API_PREFIX)
 # TODO wire remaining domain routers as they are implemented:
-#   farms, users, tasks, activities, media, expenses, satellite, verification
+#   farms, tasks, activities, media, expenses, satellite, verification

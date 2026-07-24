@@ -2,27 +2,50 @@
 
 Kept small and standalone. Domain code touches these via
 `hash_password`, `verify_password`, `create_access_token`, `decode_token`.
+
+Uses bcrypt directly (not passlib) because passlib's bcrypt backend has
+compatibility issues with bcrypt >= 4.1 and passlib is effectively unmaintained.
 """
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import bcrypt
 import jwt
-from passlib.context import CryptContext
 
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError
 
-_pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# bcrypt operates on the first 72 bytes of the password. Rather than surprise
+# users whose passphrases exceed that, we pre-hash with SHA-256 then bcrypt
+# the digest. Two implications: (a) no length surprise, (b) hashes issued
+# under this scheme must always be verified under it — never migrate to raw
+# bcrypt without a re-hash step.
+import hashlib
+
+_BCRYPT_ROUNDS = 12
+
+
+def _prepare(password: str) -> bytes:
+    """Pre-hash long passphrases so bcrypt's 72-byte cap doesn't silently
+    truncate. Also normalises to bytes."""
+    digest = hashlib.sha256(password.encode("utf-8")).digest()
+    # base64 keeps it printable and within bcrypt's input range
+    import base64
+    return base64.b64encode(digest)
 
 
 def hash_password(plain: str) -> str:
-    return _pwd.hash(plain)
+    salted = bcrypt.gensalt(rounds=_BCRYPT_ROUNDS)
+    return bcrypt.hashpw(_prepare(plain), salted).decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return _pwd.verify(plain, hashed)
+    try:
+        return bcrypt.checkpw(_prepare(plain), hashed.encode("utf-8"))
+    except ValueError:
+        return False
 
 
 def create_access_token(
