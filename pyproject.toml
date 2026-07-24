@@ -17,6 +17,7 @@ dependencies = [
     # Database
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.30",
+    "psycopg[binary]>=3.3.4",
     "alembic>=1.13",
     "geoalchemy2>=0.15",
 
