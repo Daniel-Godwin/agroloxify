@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Header
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.core.security import decode_token
@@ -31,14 +32,16 @@ class CurrentUser:
         if self.role not in allowed:
             raise AuthorizationError(f"Role '{self.role}' not permitted")
 
+_bearer_scheme = HTTPBearer(auto_error=False)
 
 async def resolve_current_user(
-    authorization: Annotated[str | None, Header()] = None,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ] = None,
 ) -> CurrentUser:
-    if not authorization or not authorization.lower().startswith("bearer "):
+    if credentials is None or credentials.scheme.lower() != "bearer":
         raise AuthenticationError("Missing bearer token")
-    token = authorization.split(" ", 1)[1].strip()
-    payload = decode_token(token)
+    payload = decode_token(credentials.credentials)
     if payload.get("typ") != "access":
         raise AuthenticationError("Not an access token")
     return CurrentUser(
