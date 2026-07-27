@@ -57,3 +57,12 @@ logs/
 
 # --- OS ---
 Thumbs.db
+
+# --- Node / Next.js ---
+node_modules/
+.next/
+out/
+.vercel/
+web/.env.local
+web/.env.*.local
+web/next-env.d.ts
