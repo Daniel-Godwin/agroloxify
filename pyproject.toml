@@ -54,6 +54,9 @@ dependencies = [
     "reportlab>=4.2",
 ]
 
+[tool.setuptools]
+packages = ["app"]
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3",
@@ -64,6 +67,7 @@ dev = [
     "mypy>=1.13",
     "faker>=30.0",
 ]
+
 
 [tool.ruff]
 line-length = 100
