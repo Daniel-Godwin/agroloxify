@@ -56,7 +56,7 @@ export function PlotMap({ name, boundary, approximate }: Props) {
         });
         remove = () => map.remove();
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
-        map.addControl(new maplibregl.ScaleControl());
+        map.addControl(new maplibregl.ScaleControl(), "top-left");
 
         let styled = false;
         map.on("error", (event) => {
