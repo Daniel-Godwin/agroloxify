@@ -15,8 +15,8 @@ celery = Celery(
     backend=settings.celery_result_backend,
     include=[
         "app.workers.satellite",
-        "app.workers.verification",
-        "app.workers.notifications",
+        # Add app.workers.verification and app.workers.notifications here once
+        # those modules exist. Celery refuses to start if one is missing.
     ],
 )
 
@@ -34,9 +34,5 @@ celery.conf.beat_schedule = {
     "satellite-ingest-daily": {
         "task": "workers.satellite.ingest_all_active_plots_today",
         "schedule": crontab(hour=3, minute=0),
-    },
-    "notifications-deliver-outbox": {
-        "task": "workers.notifications.deliver_outbox",
-        "schedule": crontab(minute="*/2"),
     },
 }

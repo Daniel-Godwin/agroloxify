@@ -21,7 +21,6 @@ import numpy as np
 import numpy.typing as npt
 from sentinelhub import (
     CRS,
-    BBox,
     DataCollection,
     Geometry,
     MimeType,
@@ -38,7 +37,7 @@ FloatArray = npt.NDArray[np.floating]
 
 @dataclass(frozen=True)
 class OpticalBands:
-    """One Sentinel-2 acquisition, clipped to the plot polygon bounding box."""
+    """One Sentinel-2 acquisition. Pixels outside the plot polygon are NaN."""
 
     blue: FloatArray
     green: FloatArray
@@ -52,7 +51,7 @@ class OpticalBands:
 
 @dataclass(frozen=True)
 class RadarBands:
-    """One Sentinel-1 acquisition, clipped to the plot polygon bounding box."""
+    """One Sentinel-1 acquisition. Pixels outside the plot polygon are NaN."""
 
     vh: FloatArray
     vv: FloatArray
@@ -66,16 +65,20 @@ def _sh_config() -> SHConfig:
     return cfg
 
 
-# Sentinel-2 evalscript: return B02, B03, B04, B08, B11, SCL for a plot bbox.
+# Sentinel-2 evalscript: return B02, B03, B04, B08, B11, SCL, dataMask for a plot.
+# Units are left at each band's default (reflectance for B*, DN for SCL), because
+# SCL is only available as DN.
+# dataMask: 1 = usable pixel, 0 = no data or outside the plot polygon.
 # SCL (Scene Classification Layer): 3 = shadow, 8-9-10 = cloud, 11 = snow.
 _S2_EVALSCRIPT = """
 //VERSION=3
 function setup() {
   return {
-    input: [{ bands: ["B02", "B03", "B04", "B08", "B11", "SCL"], units: "REFLECTANCE" }],
+    input: [{ bands: ["B02", "B03", "B04", "B08", "B11", "SCL", "dataMask"] }],
     output: [
       { id: "bands", bands: 5, sampleType: "FLOAT32" },
-      { id: "scl", bands: 1, sampleType: "UINT8" }
+      { id: "scl", bands: 1, sampleType: "UINT8" },
+      { id: "mask", bands: 1, sampleType: "UINT8" }
     ],
     mosaicking: "SIMPLE"
   };
@@ -83,23 +86,24 @@ function setup() {
 function evaluatePixel(s) {
   return {
     bands: [s.B02, s.B03, s.B04, s.B08, s.B11],
-    scl: [s.SCL]
+    scl: [s.SCL],
+    mask: [s.dataMask]
   };
 }
 """
 
-# Sentinel-1 evalscript: return VH and VV as linear power (not dB).
+# Sentinel-1 evalscript: return VH and VV as linear power (not dB), plus dataMask.
 _S1_EVALSCRIPT = """
 //VERSION=3
 function setup() {
   return {
-    input: [{ bands: ["VH", "VV"] }],
-    output: { bands: 2, sampleType: "FLOAT32" },
+    input: [{ bands: ["VH", "VV", "dataMask"] }],
+    output: { bands: 3, sampleType: "FLOAT32" },
     mosaicking: "SIMPLE"
   };
 }
 function evaluatePixel(s) {
-  return [s.VH, s.VV];
+  return [s.VH, s.VV, s.dataMask];
 }
 """
 
@@ -127,6 +131,15 @@ def _pixel_resolution_for(geojson_geom: dict, target_meters: float = 10.0) -> tu
     h = max(int(round(height_m / target_meters)), 32)
     # Cap to protect the API budget
     return (min(w, 2500), min(h, 2500))
+
+
+def _nan_outside(bands: FloatArray, valid: npt.NDArray[np.bool_]) -> FloatArray:
+    """Blank out pixels with no data or outside the plot.
+
+    Sentinel Hub fills those with 0. EVI and SAVI have a constant in their
+    denominator, so a 0 pixel would score 0 and drag the plot mean down.
+    """
+    return np.where(valid[..., np.newaxis], bands, np.nan).astype(np.float32)
 
 
 def fetch_sentinel2_bands(
@@ -158,8 +171,9 @@ def fetch_sentinel2_bands(
         responses=[
             SentinelHubRequest.output_response("bands", MimeType.TIFF),
             SentinelHubRequest.output_response("scl", MimeType.TIFF),
+            SentinelHubRequest.output_response("mask", MimeType.TIFF),
         ],
-        bbox=BBox(bbox=sh_geom.bbox, crs=CRS.WGS84),
+        bbox=sh_geom.bbox,
         geometry=sh_geom,
         size=(width, height),
         config=_sh_config(),
@@ -174,17 +188,22 @@ def fetch_sentinel2_bands(
     if not outputs:
         return None
 
-    bands_stack, scl = outputs[0]  # (H, W, 5), (H, W, 1)
-    blue = bands_stack[..., 0].astype(np.float32)
-    green = bands_stack[..., 1].astype(np.float32)
-    red = bands_stack[..., 2].astype(np.float32)
-    nir = bands_stack[..., 3].astype(np.float32)
-    swir1 = bands_stack[..., 4].astype(np.float32)
+    # Several outputs arrive as one tar, decoded to {"<output id>.tif": array}.
+    files = outputs[0]
+    valid = files["mask.tif"].squeeze() == 1
+    if not valid.any():
+        return None
 
-    scl_flat = scl.squeeze()
-    cloud_mask = np.isin(scl_flat, (3, 8, 9, 10, 11))
-    total = cloud_mask.size
-    cloud_pct = float(cloud_mask.sum() / total * 100.0) if total else 0.0
+    bands_stack = _nan_outside(files["bands.tif"], valid)  # (H, W, 5)
+    blue = bands_stack[..., 0]
+    green = bands_stack[..., 1]
+    red = bands_stack[..., 2]
+    nir = bands_stack[..., 3]
+    swir1 = bands_stack[..., 4]
+
+    # Cloud share is measured over the plot itself, not its bounding box.
+    cloud_mask = np.isin(files["scl.tif"].squeeze(), (3, 8, 9, 10, 11)) & valid
+    cloud_pct = float(cloud_mask.sum() / valid.sum() * 100.0)
     if cloud_pct > max_cloud_pct:
         log.info("sentinel2.too_cloudy", cloud_pct=cloud_pct)
         return None
@@ -218,7 +237,7 @@ def fetch_sentinel1_bands(
             )
         ],
         responses=[SentinelHubRequest.output_response("default", MimeType.TIFF)],
-        bbox=BBox(bbox=sh_geom.bbox, crs=CRS.WGS84),
+        bbox=sh_geom.bbox,
         geometry=sh_geom,
         size=(width, height),
         config=_sh_config(),
@@ -234,6 +253,11 @@ def fetch_sentinel1_bands(
         return None
 
     stack = outputs[0]
-    vh = stack[..., 0].astype(np.float32)
-    vv = stack[..., 1].astype(np.float32)
+    valid = stack[..., 2] == 1
+    if not valid.any():
+        return None
+
+    bands_stack = _nan_outside(stack[..., :2], valid)
+    vh = bands_stack[..., 0]
+    vv = bands_stack[..., 1]
     return RadarBands(vh=vh, vv=vv, acquired_at=end)

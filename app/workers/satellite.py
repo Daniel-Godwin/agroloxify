@@ -1,12 +1,31 @@
 """Celery tasks for satellite ingest."""
 
 import asyncio
+from collections.abc import Coroutine
 from datetime import UTC, date, datetime
+from typing import Any
 
-from app.core.db import async_session_factory
+from app.core.db import async_session_factory, engine
 from app.core.logging import log
 from app.domains.satellite.service import SatelliteIngestService
 from app.workers.celery_app import celery
+
+
+def _run(coro: Coroutine[Any, Any, dict]) -> dict:
+    """Run one task's coroutine in its own event loop.
+
+    asyncpg connections belong to the loop that opened them, so the pool is
+    emptied before the loop closes. Otherwise the next task in this worker
+    process would pick up a connection tied to a dead loop and fail.
+    """
+
+    async def _with_cleanup() -> dict:
+        try:
+            return await coro
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(_with_cleanup())
 
 
 async def _ingest_today() -> dict:
@@ -25,7 +44,7 @@ async def _ingest_today() -> dict:
 
 @celery.task(name="workers.satellite.ingest_all_active_plots_today")
 def ingest_all_active_plots_today() -> dict:
-    result = asyncio.run(_ingest_today())
+    result = _run(_ingest_today())
     log.info("satellite.ingest.completed", **result)
     return result
 
@@ -42,4 +61,4 @@ async def _ingest_for_date(iso_date: str) -> dict:
 @celery.task(name="workers.satellite.ingest_for_date")
 def ingest_for_date(iso_date: str) -> dict:
     """Manual backfill trigger — usable from a management endpoint or shell."""
-    return asyncio.run(_ingest_for_date(iso_date))
+    return _run(_ingest_for_date(iso_date))

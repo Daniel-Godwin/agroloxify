@@ -202,7 +202,7 @@ class MediaService:
         log.info(
             "media.finalized",
             media_id=str(media.id),
-            kind=media.kind.value,
+            kind=str(media.kind),
             size=size_from_r2,
             has_exif=exif_captured_at is not None,
         )
