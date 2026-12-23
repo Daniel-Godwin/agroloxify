@@ -3,13 +3,37 @@
 // a "Create farm" affordance instead of the farm details view.
 
 import { redirect } from "next/navigation";
+import { z } from "zod";
 
 import { CreateFarmCard } from "@/components/dashboard/create-farm-card";
 import { FarmSummaryCard } from "@/components/dashboard/farm-summary-card";
 import { LogoutButton } from "@/components/dashboard/logout-button";
-import { FarmOut, UserOut } from "@/lib/api-schemas";
+import { PlotCard } from "@/components/dashboard/plot-card";
+import { FarmOut, ObservationOut, PlotOut, UserOut } from "@/lib/api-schemas";
 import { BackendCallError, callBackend } from "@/lib/backend-client";
 import { getAccessToken } from "@/lib/session";
+
+// Every active plot on the farm, each with its satellite readings.
+async function loadPlots(token: string) {
+  const plots = z
+    .array(PlotOut)
+    .parse(await callBackend<unknown>("/api/v1/plots", { token }));
+  return Promise.all(
+    plots
+      .filter((plot) => plot.active)
+      .map(async (plot) => ({
+        plot,
+        observations: z
+          .array(ObservationOut)
+          .parse(
+            await callBackend<unknown>(
+              `/api/v1/plots/${plot.id}/observations`,
+              { token },
+            ),
+          ),
+      })),
+  );
+}
 
 export default async function DashboardPage() {
   const token = await getAccessToken();
@@ -43,6 +67,8 @@ export default async function DashboardPage() {
     }
   }
 
+  const plots = farm ? await loadPlots(token) : [];
+
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="border-b bg-white">
@@ -57,9 +83,14 @@ export default async function DashboardPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-8">
+      <main className="mx-auto max-w-5xl space-y-6 px-6 py-8">
         {farm ? (
-          <FarmSummaryCard farm={farm} />
+          <>
+            {plots.map(({ plot, observations }) => (
+              <PlotCard key={plot.id} plot={plot} observations={observations} />
+            ))}
+            <FarmSummaryCard farm={farm} hasPlots={plots.length > 0} />
+          </>
         ) : (
           <CreateFarmCard />
         )}

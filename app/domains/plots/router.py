@@ -23,6 +23,7 @@ async def create_plot(
         name=payload.name,
         boundary_geojson=payload.boundary.model_dump(),
         crop=payload.crop,
+        boundary_is_approximate=payload.boundary_is_approximate,
     )
     return PlotOut.model_validate(plot)
 

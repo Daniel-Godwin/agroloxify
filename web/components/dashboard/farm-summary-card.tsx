@@ -9,9 +9,10 @@ import type { FarmOut } from "@/lib/api-schemas";
 
 interface Props {
   farm: FarmOut;
+  hasPlots: boolean;
 }
 
-export function FarmSummaryCard({ farm }: Props) {
+export function FarmSummaryCard({ farm, hasPlots }: Props) {
   return (
     <Card>
       <CardHeader>
@@ -33,8 +34,9 @@ export function FarmSummaryCard({ farm }: Props) {
           </div>
         </dl>
         <p className="mt-6 text-sm text-slate-500">
-          Plots, activity, expenses, and satellite observations will appear
-          here as you add them.
+          {hasPlots
+            ? "Activity and expenses will appear here as you add them."
+            : "Plots, activity, expenses, and satellite observations will appear here as you add them."}
         </p>
       </CardContent>
     </Card>

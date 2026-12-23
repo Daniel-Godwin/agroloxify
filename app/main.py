@@ -17,6 +17,7 @@ from app.core.logging import configure_logging, log
 from app.domains.farms.router import router as farms_router
 from app.domains.media.router import router as media_router
 from app.domains.plots.router import router as plots_router
+from app.domains.satellite.router import router as satellite_router
 from app.domains.users.router import auth_router, router as users_router
 
 
@@ -63,6 +64,7 @@ app.include_router(auth_router, prefix=API_PREFIX)
 app.include_router(users_router, prefix=API_PREFIX)
 app.include_router(farms_router, prefix=API_PREFIX)
 app.include_router(plots_router, prefix=API_PREFIX)
+app.include_router(satellite_router, prefix=API_PREFIX)
 app.include_router(media_router, prefix=API_PREFIX)
 # TODO wire remaining domain routers as they are implemented:
-#   tasks, activities, expenses, satellite, verification
+#   tasks, activities, expenses, verification

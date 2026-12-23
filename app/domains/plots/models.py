@@ -1,7 +1,7 @@
 from datetime import date
 
 from geoalchemy2 import Geometry
-from sqlalchemy import Boolean, Date, Float, String
+from sqlalchemy import Boolean, Date, Float, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -30,3 +30,8 @@ class Plot(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base):
         nullable=False,
     )
     area_ha: Mapped[float] = mapped_column(Float, nullable=False)
+    # True until someone has marked the real corners. Readings may then include
+    # land outside the plot, so the dashboard says so.
+    boundary_is_approximate: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )

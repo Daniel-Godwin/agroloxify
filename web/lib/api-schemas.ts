@@ -48,6 +48,34 @@ export const FarmOut = z.object({
 });
 export type FarmOut = z.infer<typeof FarmOut>;
 
+// --- Plots ---
+
+export const PlotOut = z.object({
+  id: z.string(),
+  farm_id: z.string(),
+  name: z.string(),
+  crop: z.string().nullable(),
+  planted_at: z.string().nullable(),
+  active: z.boolean(),
+  area_ha: z.number(),
+  boundary: z.object({
+    type: z.literal("Polygon"),
+    coordinates: z.array(z.array(z.array(z.number()))),
+  }),
+  boundary_is_approximate: z.boolean(),
+});
+export type PlotOut = z.infer<typeof PlotOut>;
+
+// --- Satellite readings ---
+
+export const ObservationOut = z.object({
+  id: z.string(),
+  source: z.enum(["S1", "S2", "L8", "L9"]),
+  acquired_at: z.string(),
+  ndvi_mean: z.number().nullable(),
+});
+export type ObservationOut = z.infer<typeof ObservationOut>;
+
 // --- Backend error format ---
 
 export const BackendError = z.object({

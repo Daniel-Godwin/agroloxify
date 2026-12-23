@@ -33,6 +33,7 @@ class PlotService:
         name: str,
         boundary_geojson: dict,
         crop: str | None = None,
+        boundary_is_approximate: bool = False,
     ) -> Plot:
         self._validate_polygon(boundary_geojson)
 
@@ -53,6 +54,7 @@ class PlotService:
             crop=crop,
             boundary=f"SRID=4326;{shape(boundary_geojson).wkt}",
             area_ha=area_ha,
+            boundary_is_approximate=boundary_is_approximate,
         )
         self.session.add(plot)
         await self.session.flush()

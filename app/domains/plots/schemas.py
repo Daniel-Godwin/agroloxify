@@ -1,7 +1,11 @@
 from datetime import date
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from geoalchemy2.elements import WKBElement, WKTElement
+from geoalchemy2.shape import to_shape
+from pydantic import BaseModel, Field, field_validator
+from shapely.geometry import mapping
 
 
 class GeoJSONPolygon(BaseModel):
@@ -14,6 +18,7 @@ class PlotCreate(BaseModel):
     crop: str | None = Field(default=None, max_length=80)
     planted_at: date | None = None
     boundary: GeoJSONPolygon
+    boundary_is_approximate: bool = False
 
 
 class PlotOut(BaseModel):
@@ -24,5 +29,17 @@ class PlotOut(BaseModel):
     planted_at: date | None
     active: bool
     area_ha: float
+    boundary: GeoJSONPolygon
+    boundary_is_approximate: bool
 
     model_config = {"from_attributes": True}
+
+    @field_validator("boundary", mode="before")
+    @classmethod
+    def _geometry_to_geojson(cls, value: Any) -> Any:
+        """Database rows hold PostGIS geometry; clients get GeoJSON."""
+        if isinstance(value, str):  # a plot created in this request, not yet re-read
+            value = WKTElement(value, extended=True)
+        if isinstance(value, WKBElement | WKTElement):
+            return mapping(to_shape(value))
+        return value

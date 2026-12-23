@@ -44,6 +44,7 @@ def test_app_imports_and_routes_are_registered() -> None:
     # Plots
     assert "/api/v1/plots" in paths
     assert "/api/v1/plots/{plot_id}" in paths
+    assert "/api/v1/plots/{plot_id}/observations" in paths
 
     # Media
     assert "/api/v1/media/upload-intent" in paths

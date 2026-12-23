@@ -1,0 +1,23 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel
+
+from app.domains.satellite.models import SatelliteSource
+
+
+class ObservationOut(BaseModel):
+    """One satellite reading of a plot. `acquired_at` is the day of the image."""
+
+    id: UUID
+    source: SatelliteSource
+    acquired_at: datetime
+    ndvi_mean: float | None
+    ndwi_mean: float | None
+    ndmi_mean: float | None
+    evi_mean: float | None
+    savi_mean: float | None
+    rvi_mean: float | None
+    cloud_pct: float | None
+
+    model_config = {"from_attributes": True}
