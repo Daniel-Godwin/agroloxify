@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  api:
+    name: API tests and migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: agroloxify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d agroloxify"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway values for this run only.
+      APP_SECRET_KEY: ci-only-secret-key-at-least-32-characters
+      DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/agroloxify
+      DATABASE_URL_SYNC: postgresql+psycopg://ci:ci@localhost:5432/agroloxify
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # Same install as Render, so a missing dependency fails here first.
+      - name: Install
+        run: pip install -e .
+      - name: App starts without the dev tools
+        run: python -c "import app.main, app.workers.celery_app"
+      - name: Install dev tools
+        run: pip install -e ".[dev]"
+      - name: Lint (syntax errors, undefined and unused names)
+        run: ruff check . --select E9,F
+      - name: Tests
+        run: pytest -q
+      - name: Migrations run on an empty database
+        run: alembic upgrade head
+
+  web:
+    name: Web lint, types and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    env:
+      BACKEND_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm run build

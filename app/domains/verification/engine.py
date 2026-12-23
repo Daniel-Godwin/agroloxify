@@ -17,7 +17,7 @@ New rules are added by writing a subclass of `Rule` and registering it in
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID

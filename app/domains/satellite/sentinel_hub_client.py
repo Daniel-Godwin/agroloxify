@@ -153,7 +153,6 @@ def _pixel_resolution_for(geojson_geom: dict, target_meters: float = 10.0) -> tu
     shapely_geom = shape(geojson_geom)
     minx, miny, maxx, maxy = shapely_geom.bounds
     # Rough equirectangular meters conversion, good enough for sizing
-    mid_lat = (miny + maxy) / 2.0
     tr = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
     (x1, y1) = tr.transform(minx, miny)
     (x2, y2) = tr.transform(maxx, maxy)
