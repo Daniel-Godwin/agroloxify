@@ -18,7 +18,7 @@ os.environ.setdefault(
 import numpy as np
 import pytest
 import tifffile
-from sentinelhub import SentinelHubRequest
+from sentinelhub import SentinelHubRequest, SHConfig
 from sentinelhub.decoding import decode_tar
 
 from app.domains.satellite import indices, sentinel_hub_client
@@ -27,7 +27,7 @@ PLOT = {
     "type": "Polygon",
     "coordinates": [[[12.0, 9.0], [12.01, 9.0], [12.01, 9.01], [12.0, 9.01], [12.0, 9.0]]],
 }
-START, END = date(2026, 12, 1), date(2026, 12, 6)
+DAY = date(2026, 12, 4)
 VEGETATION = (0.05, 0.08, 0.05, 0.45, 0.20)  # B02, B03, B04, B08, B11
 
 
@@ -65,8 +65,9 @@ def test_s2_scores_ignore_land_outside_the_plot(monkeypatch: pytest.MonkeyPatch)
     inside = _half_plot()
     _reply_with(monkeypatch, _s2_response(inside=inside, scl_inside=np.full((32, 32), 4)))
 
-    s2 = sentinel_hub_client.fetch_sentinel2_bands(PLOT, start=START, end=END)
+    s2 = sentinel_hub_client.fetch_sentinel2_bands(PLOT, on_day=DAY)
     assert s2 is not None
+    assert s2.acquired_on == DAY
     result = indices.compute_all_optical(
         blue=s2.blue, green=s2.green, red=s2.red, nir=s2.nir, swir1=s2.swir1,
         cloud_mask=s2.cloud_mask,
@@ -83,14 +84,14 @@ def test_s2_cloud_share_is_measured_over_the_plot(monkeypatch: pytest.MonkeyPatc
     scl[:13, :] = 9
     _reply_with(monkeypatch, _s2_response(inside=_half_plot(), scl_inside=scl))
 
-    got = sentinel_hub_client.fetch_sentinel2_bands(PLOT, start=START, end=END, max_cloud_pct=30)
+    got = sentinel_hub_client.fetch_sentinel2_bands(PLOT, on_day=DAY, max_cloud_pct=30)
     assert got is None
 
 
 def test_s2_returns_none_when_no_pixel_has_data(monkeypatch: pytest.MonkeyPatch) -> None:
     nothing = np.zeros((32, 32), dtype=bool)
     _reply_with(monkeypatch, _s2_response(inside=nothing, scl_inside=np.zeros((32, 32))))
-    assert sentinel_hub_client.fetch_sentinel2_bands(PLOT, start=START, end=END) is None
+    assert sentinel_hub_client.fetch_sentinel2_bands(PLOT, on_day=DAY) is None
 
 
 def test_s1_blanks_pixels_outside_the_plot(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,7 +100,75 @@ def test_s1_blanks_pixels_outside_the_plot(monkeypatch: pytest.MonkeyPatch) -> N
         monkeypatch,
         np.where(inside[..., None], np.array([0.05, 0.15, 1.0]), 0).astype(np.float32),
     )
-    s1 = sentinel_hub_client.fetch_sentinel1_bands(PLOT, start=START, end=END)
+    s1 = sentinel_hub_client.fetch_sentinel1_bands(PLOT, on_day=DAY)
     assert s1 is not None
     assert np.isnan(s1.vh[~inside]).all()
     assert indices.compute_radar(vh=s1.vh, vv=s1.vv)["rvi_mean"] == pytest.approx(1.0, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    "provider,base_url,token_host",
+    [
+        ("planet", "https://services.sentinel-hub.com", "services.sentinel-hub.com"),
+        (
+            "copernicus",
+            "https://sh.dataspace.copernicus.eu",
+            "identity.dataspace.copernicus.eu",
+        ),
+    ],
+)
+def test_both_providers_use_their_own_service(
+    monkeypatch: pytest.MonkeyPatch, provider: str, base_url: str, token_host: str
+) -> None:
+    monkeypatch.setattr(sentinel_hub_client.settings, "sh_provider", provider)
+    seen: list[tuple[str, SHConfig]] = []
+
+    def fake_get_data(self: SentinelHubRequest, **kw: object) -> list:
+        seen.append((self.download_list[0].url, self.config))
+        return []
+
+    monkeypatch.setattr(SentinelHubRequest, "get_data", fake_get_data)
+    sentinel_hub_client.fetch_sentinel2_bands(PLOT, on_day=DAY)
+    sentinel_hub_client.fetch_sentinel1_bands(PLOT, on_day=DAY)
+
+    assert len(seen) == 2
+    for url, config in seen:
+        assert url.startswith(base_url)
+        assert token_host in config.sh_token_url
+
+
+def _catalog_returns(monkeypatch: pytest.MonkeyPatch, result: object) -> list[dict]:
+    payloads: list[dict] = []
+
+    def fake_post(self: object, url: str, post_values: dict, **kw: object) -> dict:
+        payloads.append({"url": url, **post_values})
+        if isinstance(result, Exception):
+            raise result
+        features = [{"properties": {"datetime": ts}} for ts in result]
+        return {"features": features, "context": {}}
+
+    monkeypatch.setattr("sentinelhub.SentinelHubDownloadClient.get_json_dict", fake_post)
+    return payloads
+
+
+def test_image_search_returns_each_day_once_newest_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sentinel_hub_client.settings, "sh_provider", "copernicus")
+    payloads = _catalog_returns(
+        monkeypatch,
+        ["2026-12-01T09:50:11Z", "2026-12-04T09:50:20Z", "2026-12-04T09:50:05Z"],
+    )
+    days = sentinel_hub_client.find_sentinel2_days(
+        PLOT, start=date(2026, 12, 1), end=date(2026, 12, 6)
+    )
+    assert days == [date(2026, 12, 4), date(2026, 12, 1)]
+    assert payloads[0]["url"].startswith("https://sh.dataspace.copernicus.eu")
+    assert payloads[0]["collections"] == ["sentinel-2-l2a"]
+    assert payloads[0]["filter"] == "eo:cloud_cover <= 30"
+
+
+def test_a_refused_request_is_not_reported_as_no_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog_returns(monkeypatch, RuntimeError("401 invalid client"))
+    with pytest.raises(sentinel_hub_client.SatelliteProviderError):
+        sentinel_hub_client.find_sentinel1_days(PLOT, start=DAY, end=DAY)

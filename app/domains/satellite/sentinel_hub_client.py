@@ -4,12 +4,15 @@ We use `sentinelhub-py`, but wrap it behind a small interface so the underlying
 provider can be swapped (Google Earth Engine, direct Copernicus Open Access
 Hub, Planet Labs) without touching the ingest worker.
 
-Two request methods:
-    - `fetch_sentinel2_bands(geometry, time_interval)` -> per-band arrays + cloud mask
-    - `fetch_sentinel1_bands(geometry, time_interval)` -> VH, VV arrays
+Use it in two steps:
+    1. `find_sentinel2_days` / `find_sentinel1_days` -> days the satellite imaged
+       the plot, newest first.
+    2. `fetch_sentinel2_bands` / `fetch_sentinel1_bands` -> pixels for one such day.
 
-Both return `None` when no cloud-free (or radar) acquisition is available in
-the interval, so the caller can decide whether to widen the window or fall back.
+Asking for one known day at a time is what lets each reading carry the date its
+image was taken. The fetch functions return `None` when that day has no usable
+pixels over the plot. `SatelliteProviderError` means the service could not be
+reached or refused the request, which is not the same as having no image.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from sentinelhub import (
     DataCollection,
     Geometry,
     MimeType,
+    SentinelHubCatalog,
     SentinelHubRequest,
     SHConfig,
 )
@@ -46,7 +50,7 @@ class OpticalBands:
     swir1: FloatArray
     cloud_mask: FloatArray  # bool array, True where cloud/shadow
     cloud_pct: float
-    acquired_at: date
+    acquired_on: date
 
 
 @dataclass(frozen=True)
@@ -55,14 +59,42 @@ class RadarBands:
 
     vh: FloatArray
     vv: FloatArray
-    acquired_at: date
+    acquired_on: date
+
+
+class SatelliteProviderError(Exception):
+    """The satellite service could not be reached or refused the request."""
+
+
+# provider -> (base URL, token URL)
+_ENDPOINTS = {
+    "planet": (
+        "https://services.sentinel-hub.com",
+        "https://services.sentinel-hub.com/auth/realms/main/protocol/openid-connect/token",
+    ),
+    "copernicus": (
+        "https://sh.dataspace.copernicus.eu",
+        "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token",
+    ),
+}
 
 
 def _sh_config() -> SHConfig:
     cfg = SHConfig()
+    cfg.sh_base_url, cfg.sh_token_url = _ENDPOINTS[settings.sh_provider]
     cfg.sh_client_id = settings.sh_client_id
     cfg.sh_client_secret = settings.sh_client_secret
     return cfg
+
+
+def _collection(base: DataCollection, config: SHConfig) -> DataCollection:
+    """Point a built-in collection at the configured service.
+
+    The built-in definitions carry Planet's URL, which would override the config.
+    """
+    if base.service_url == config.sh_base_url:
+        return base
+    return base.define_from(f"{base.name}_{settings.sh_provider}", service_url=config.sh_base_url)
 
 
 # Sentinel-2 evalscript: return B02, B03, B04, B08, B11, SCL, dataMask for a plot.
@@ -142,28 +174,69 @@ def _nan_outside(bands: FloatArray, valid: npt.NDArray[np.bool_]) -> FloatArray:
     return np.where(valid[..., np.newaxis], bands, np.nan).astype(np.float32)
 
 
-def fetch_sentinel2_bands(
+def _find_days(
+    collection: DataCollection,
     geojson_geom: dict,
     *,
     start: date,
     end: date,
-    max_cloud_pct: int | None = None,
-) -> OpticalBands | None:
-    """Request the least-cloudy S2 acquisition in [start, end] over the polygon.
+    query: str | None = None,
+) -> list[date]:
+    """UTC days in [start, end] with an image touching the plot, newest first."""
+    config = _sh_config()
+    try:
+        found = SentinelHubCatalog(config=config).search(
+            _collection(collection, config),
+            geometry=_geojson_to_sh_geometry(geojson_geom),
+            time=(start.isoformat(), end.isoformat()),
+            filter=query,
+            fields={"include": ["properties.datetime"], "exclude": []},
+        )
+        timestamps = found.get_timestamps()
+    except Exception as e:
+        raise SatelliteProviderError(f"Image search failed: {e}") from e
+    # Neighbouring tiles of one pass come back as separate results.
+    return sorted({ts.date() for ts in timestamps}, reverse=True)
 
-    Returns None if no acquisition is available or if cloud coverage exceeds
-    `max_cloud_pct` (default: settings.cloud_cover_max_pct).
+
+def find_sentinel2_days(
+    geojson_geom: dict, *, start: date, end: date, max_cloud_pct: int | None = None
+) -> list[date]:
+    """Days with a Sentinel-2 image whose overall cloud cover is acceptable."""
+    max_cloud_pct = max_cloud_pct or settings.cloud_cover_max_pct
+    return _find_days(
+        DataCollection.SENTINEL2_L2A,
+        geojson_geom,
+        start=start,
+        end=end,
+        query=f"eo:cloud_cover <= {max_cloud_pct}",
+    )
+
+
+def find_sentinel1_days(geojson_geom: dict, *, start: date, end: date) -> list[date]:
+    """Days with a Sentinel-1 radar image."""
+    return _find_days(DataCollection.SENTINEL1_IW, geojson_geom, start=start, end=end)
+
+
+def fetch_sentinel2_bands(
+    geojson_geom: dict, *, on_day: date, max_cloud_pct: int | None = None
+) -> OpticalBands | None:
+    """Request the Sentinel-2 image taken on `on_day`, clipped to the polygon.
+
+    Returns None if it has no data over the plot, or if cloud over the plot
+    exceeds `max_cloud_pct` (default: settings.cloud_cover_max_pct).
     """
     max_cloud_pct = max_cloud_pct or settings.cloud_cover_max_pct
     sh_geom = _geojson_to_sh_geometry(geojson_geom)
     width, height = _pixel_resolution_for(geojson_geom)
+    config = _sh_config()
 
     req = SentinelHubRequest(
         evalscript=_S2_EVALSCRIPT,
         input_data=[
             SentinelHubRequest.input_data(
-                data_collection=DataCollection.SENTINEL2_L2A,
-                time_interval=(start.isoformat(), end.isoformat()),
+                data_collection=_collection(DataCollection.SENTINEL2_L2A, config),
+                time_interval=(on_day.isoformat(), on_day.isoformat()),
                 mosaicking_order="leastCC",
                 maxcc=max_cloud_pct / 100.0,
             )
@@ -176,14 +249,13 @@ def fetch_sentinel2_bands(
         bbox=sh_geom.bbox,
         geometry=sh_geom,
         size=(width, height),
-        config=_sh_config(),
+        config=config,
     )
 
     try:
         outputs = req.get_data()
-    except Exception as e:  # pragma: no cover — network path
-        log.warning("sentinel2.fetch_failed", error=str(e))
-        return None
+    except Exception as e:
+        raise SatelliteProviderError(f"Sentinel-2 download failed: {e}") from e
 
     if not outputs:
         return None
@@ -216,23 +288,22 @@ def fetch_sentinel2_bands(
         swir1=swir1,
         cloud_mask=cloud_mask,
         cloud_pct=cloud_pct,
-        acquired_at=end,  # SH does not expose exact acquisition date in this evalscript
+        acquired_on=on_day,
     )
 
 
-def fetch_sentinel1_bands(
-    geojson_geom: dict, *, start: date, end: date
-) -> RadarBands | None:
-    """Radar fallback. Always returns a result if any S1 acquisition exists."""
+def fetch_sentinel1_bands(geojson_geom: dict, *, on_day: date) -> RadarBands | None:
+    """Radar fallback: the Sentinel-1 image taken on `on_day`."""
     sh_geom = _geojson_to_sh_geometry(geojson_geom)
     width, height = _pixel_resolution_for(geojson_geom)
+    config = _sh_config()
 
     req = SentinelHubRequest(
         evalscript=_S1_EVALSCRIPT,
         input_data=[
             SentinelHubRequest.input_data(
-                data_collection=DataCollection.SENTINEL1_IW,
-                time_interval=(start.isoformat(), end.isoformat()),
+                data_collection=_collection(DataCollection.SENTINEL1_IW, config),
+                time_interval=(on_day.isoformat(), on_day.isoformat()),
                 mosaicking_order="mostRecent",
             )
         ],
@@ -240,14 +311,13 @@ def fetch_sentinel1_bands(
         bbox=sh_geom.bbox,
         geometry=sh_geom,
         size=(width, height),
-        config=_sh_config(),
+        config=config,
     )
 
     try:
         outputs = req.get_data()
-    except Exception as e:  # pragma: no cover
-        log.warning("sentinel1.fetch_failed", error=str(e))
-        return None
+    except Exception as e:
+        raise SatelliteProviderError(f"Sentinel-1 download failed: {e}") from e
 
     if not outputs:
         return None
@@ -260,4 +330,4 @@ def fetch_sentinel1_bands(
     bands_stack = _nan_outside(stack[..., :2], valid)
     vh = bands_stack[..., 0]
     vv = bands_stack[..., 1]
-    return RadarBands(vh=vh, vv=vv, acquired_at=end)
+    return RadarBands(vh=vh, vv=vv, acquired_on=on_day)

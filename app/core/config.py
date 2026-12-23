@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     r2_public_base_url: str = ""
 
     # --- Sentinel Hub ---
+    # Which service the client ID and secret belong to: "planet" (sentinel-hub.com)
+    # or "copernicus" (dataspace.copernicus.eu). Keys only work on their own service.
+    sh_provider: Literal["planet", "copernicus"] = "planet"
     sh_client_id: str = ""
     sh_client_secret: str = ""
     sh_instance_id: str = ""

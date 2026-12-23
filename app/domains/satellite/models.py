@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import DateTime, Float, ForeignKey, String
+from sqlalchemy import DateTime, Float, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,7 +18,9 @@ class SatelliteSource(StrEnum):
 
 
 class SatelliteObservation(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base):
-    """One row per (plot, acquisition_date, source).
+    """One row per (plot, acquisition_date, source), enforced by the database.
+
+    `acquired_at` is midnight UTC of the day the image was taken.
 
     Index values are per-plot means, computed by clipping the raster to the plot
     polygon at ingest time. Cloud percentage is Scene Classification derived
@@ -26,6 +28,7 @@ class SatelliteObservation(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base)
     """
 
     __tablename__ = "satellite_observations"
+    __table_args__ = (UniqueConstraint("plot_id", "source", "acquired_at"),)
 
     plot_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("plots.id", ondelete="CASCADE"), index=True
