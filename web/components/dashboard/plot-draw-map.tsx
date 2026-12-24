@@ -15,7 +15,7 @@ interface Props {
   corners: Corner[];
   onAdd: (corner: Corner) => void;
   onMove: (index: number, corner: Corner) => void;
-  /** Where to look first; all of Nigeria if not given. */
+  /** Where to look first if no corners are marked yet; else all of Nigeria. */
   start: Corner | null;
   /** Set to a new array to move the map there. */
   target: Corner | null;
@@ -36,7 +36,7 @@ function outline(corners: Corner[]) {
 export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const markers = useRef<Marker[]>([]);
-  const latest = useRef({ onAdd, onMove, start });
+  const latest = useRef({ onAdd, onMove, start, corners });
   const [ready, setReady] = useState<{
     map: MapLibreMap;
     lib: typeof import("maplibre-gl");
@@ -44,7 +44,7 @@ export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    latest.current = { onAdd, onMove, start };
+    latest.current = { onAdd, onMove, start, corners };
   });
 
   useEffect(() => {
@@ -61,11 +61,17 @@ export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
           new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).href,
         );
 
-        const { start } = latest.current;
+        const { start, corners } = latest.current;
+        const marked = new lib.LngLatBounds();
+        corners.forEach((corner) => marked.extend(corner));
         const created = new lib.Map({
           container: container.current,
           style: STYLE_URL,
-          ...(start ? { center: start, zoom: 15 } : { bounds: NIGERIA }),
+          ...(corners.length > 0
+            ? { bounds: marked, fitBoundsOptions: { padding: 70, maxZoom: 18 } }
+            : start
+              ? { center: start, zoom: 15 }
+              : { bounds: NIGERIA }),
         });
         map = created;
         created.addControl(new lib.NavigationControl({ showCompass: false }));

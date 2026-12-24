@@ -77,7 +77,7 @@ export default async function DashboardPage() {
   }
 
   const plots = farm ? await loadPlots(token) : [];
-  const canAddPlots = user.role !== "worker";
+  const canManagePlots = user.role !== "worker";
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -96,7 +96,7 @@ export default async function DashboardPage() {
       <main className="mx-auto max-w-5xl space-y-6 px-6 py-8">
         {farm ? (
           <>
-            {canAddPlots && plots.length === 0 && (
+            {canManagePlots && plots.length === 0 && (
               <Card>
                 <CardHeader>
                   <CardTitle>Add your first plot</CardTitle>
@@ -112,7 +112,7 @@ export default async function DashboardPage() {
                 </CardFooter>
               </Card>
             )}
-            {canAddPlots && plots.length > 0 && (
+            {canManagePlots && plots.length > 0 && (
               <div className="flex justify-end">
                 <Button asChild variant="outline">
                   <Link href="/dashboard/plots/new">Add a plot</Link>
@@ -120,7 +120,12 @@ export default async function DashboardPage() {
               </div>
             )}
             {plots.map(({ plot, observations }) => (
-              <PlotCard key={plot.id} plot={plot} observations={observations} />
+              <PlotCard
+                key={plot.id}
+                plot={plot}
+                observations={observations}
+                canEdit={canManagePlots}
+              />
             ))}
             <FarmSummaryCard farm={farm} hasPlots={plots.length > 0} />
           </>

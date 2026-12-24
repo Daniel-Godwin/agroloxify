@@ -5,6 +5,7 @@ import type { ObservationOut } from "./api-schemas";
 export interface GreennessPoint {
   time: number; // midnight UTC of the day the image was taken
   value: number;
+  earlierOutline: boolean; // measured before the plot's outline was changed
 }
 
 // Radar readings carry no NDVI, so they are left out.
@@ -13,7 +14,13 @@ export function greennessSeries(observations: ObservationOut[]): GreennessPoint[
     .flatMap((o) =>
       o.ndvi_mean === null
         ? []
-        : [{ time: Date.parse(o.acquired_at), value: o.ndvi_mean }],
+        : [
+            {
+              time: Date.parse(o.acquired_at),
+              value: o.ndvi_mean,
+              earlierOutline: o.on_earlier_outline,
+            },
+          ],
     )
     .sort((a, b) => a.time - b.time);
 }
@@ -32,9 +39,10 @@ export function formatDay(time: number): string {
 }
 
 export function describeChange(points: GreennessPoint[]): string | null {
-  if (points.length < 2) return null;
-  const first = points[0];
-  const last = points[points.length - 1];
+  const last = points.at(-1);
+  // Readings on different outlines cover different land, so don't compare them.
+  const first = points.find((p) => p.earlierOutline === last?.earlierOutline);
+  if (!first || !last || first === last) return null;
   // Compare the rounded numbers the reader sees, so the sum always adds up.
   const change = Number(last.value.toFixed(2)) - Number(first.value.toFixed(2));
   const size = Math.abs(change).toFixed(2);

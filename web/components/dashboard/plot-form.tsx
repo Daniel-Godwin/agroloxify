@@ -8,6 +8,7 @@ import { PlotDrawMap } from "@/components/dashboard/plot-draw-map";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import type { PlotOut } from "@/lib/api-schemas";
 import {
   areaHectares,
   type Corner,
@@ -17,19 +18,26 @@ import {
 
 interface Props {
   /** A corner of a plot the farm already has, to open the map nearby. */
-  start: Corner | null;
+  start?: Corner | null;
+  /** The plot to change. Leave out to add a new one. */
+  plot?: PlotOut;
 }
 
-export function AddPlotForm({ start }: Props) {
+export function PlotForm({ start = null, plot }: Props) {
   const router = useRouter();
-  const [corners, setCorners] = useState<Corner[]>([]);
+  const [corners, setCorners] = useState<Corner[]>(
+    // GeoJSON repeats the first corner at the end.
+    () => (plot?.boundary.coordinates[0].slice(0, -1) ?? []) as Corner[],
+  );
   const [target, setTarget] = useState<Corner | null>(null);
   const [place, setPlace] = useState("");
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
-  const [name, setName] = useState("");
-  const [crop, setCrop] = useState("");
-  const [approximate, setApproximate] = useState(false);
+  const [name, setName] = useState(plot?.name ?? "");
+  const [crop, setCrop] = useState(plot?.crop ?? "");
+  const [approximate, setApproximate] = useState(
+    plot?.boundary_is_approximate ?? false,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
@@ -82,8 +90,8 @@ export function AddPlotForm({ start }: Props) {
     setSubmitting(true);
 
     try {
-      const response = await fetch("/api/plots", {
-        method: "POST",
+      const response = await fetch(plot ? `/api/plots/${plot.id}` : "/api/plots", {
+        method: plot ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name,
@@ -185,10 +193,11 @@ export function AddPlotForm({ start }: Props) {
           <p className="text-sm text-slate-600">
             Tap each corner on the map, going around the edge of the plot in
             order. Drag a corner to adjust it.
+            {plot && " To mark the whole plot again, choose Clear all first."}
           </p>
           {crossing ? (
             <p className="text-sm text-red-600">
-              The sides of this outline cross. Drag the corners, or undo and go
+              The sides of this outline cross. Drag the corners, or clear them and go
               around the edge in order.
             </p>
           ) : (
@@ -212,7 +221,7 @@ export function AddPlotForm({ start }: Props) {
               disabled={corners.length === 0}
               onClick={() => setCorners((all) => all.slice(0, -1))}
             >
-              Undo last corner
+              Remove last corner
             </Button>
             <Button
               type="button"
@@ -276,7 +285,7 @@ export function AddPlotForm({ start }: Props) {
 
         <div className="flex gap-2">
           <Button type="submit" disabled={submitting || !complete || !name.trim()}>
-            {submitting ? "Saving..." : "Save plot"}
+            {submitting ? "Saving..." : plot ? "Save changes" : "Save plot"}
           </Button>
           <Button asChild variant="outline">
             <Link href="/dashboard">Cancel</Link>

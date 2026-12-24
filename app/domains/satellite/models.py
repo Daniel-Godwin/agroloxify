@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 from app.core.models import TenantScopedMixin, TimestampMixin, UUIDPkMixin
+from app.domains.plots.models import Plot
 
 
 class SatelliteSource(StrEnum):
@@ -48,3 +49,9 @@ class SatelliteObservation(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base)
 
     cloud_pct: Mapped[float | None] = mapped_column(Float)
     thumbnail_r2_key: Mapped[str | None] = mapped_column(String(500))
+
+
+def measured_on_earlier_outline(reading: SatelliteObservation, plot: Plot) -> bool:
+    """True if the plot's outline changed after this reading was measured."""
+    changed_at = plot.boundary_changed_at
+    return changed_at is not None and reading.updated_at <= changed_at

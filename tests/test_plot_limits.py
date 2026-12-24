@@ -1,4 +1,4 @@
-"""Which outlines are accepted as a plot, before anything is stored."""
+"""Which outlines are accepted as a plot, and what changing one does."""
 
 from __future__ import annotations
 
@@ -16,9 +16,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from geoalchemy2.shape import from_shape
 from shapely.geometry import box, mapping
 
 from app.core.exceptions import ValidationError
+from app.domains.plots.schemas import PlotUpdate
 from app.domains.plots.service import PlotService
 
 
@@ -62,3 +64,37 @@ async def test_outlines_the_satellite_job_cannot_use_are_refused(
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         await _create(outline, area_ha)
+
+
+OLD = box(11.88, 9.54, 11.882, 9.542)
+
+
+async def _update(monkeypatch, **changes):
+    plot = SimpleNamespace(
+        name="Main plot", crop="rice", boundary=from_shape(OLD, srid=4326), area_ha=2.5,
+        boundary_is_approximate=True, boundary_changed_at=None,
+    )
+
+    async def get(self, *, plot_id, farm_id):
+        return plot
+
+    monkeypatch.setattr(PlotService, "get", get)
+    await PlotService(FakeSession(4.0)).update(  # type: ignore[arg-type]
+        plot_id=uuid4(), farm_id=uuid4(), payload=PlotUpdate(**changes)
+    )
+    return plot
+
+
+async def test_moving_a_corner_marks_the_outline_as_changed(monkeypatch) -> None:
+    moved = mapping(box(11.88, 9.54, 11.883, 9.542))
+    plot = await _update(monkeypatch, boundary=moved, boundary_is_approximate=False)
+    assert plot.area_ha == 4.0
+    assert plot.boundary_changed_at is not None
+    assert plot.boundary_is_approximate is False
+    assert plot.crop == "rice"  # not sent, so not touched
+
+
+async def test_saving_the_same_outline_keeps_readings_current(monkeypatch) -> None:
+    plot = await _update(monkeypatch, name="North", crop=None, boundary=mapping(OLD))
+    assert (plot.name, plot.crop) == ("North", None)
+    assert plot.boundary_changed_at is None and plot.area_ha == 2.5

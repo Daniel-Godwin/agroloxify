@@ -16,7 +16,7 @@ from uuid import UUID
 
 from geoalchemy2.shape import to_shape
 from shapely.geometry import mapping
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import log
@@ -26,7 +26,11 @@ from app.core.logging import log
 from app.domains.farms import models as _farms  # noqa: F401
 from app.domains.plots.models import Plot
 from app.domains.satellite import indices, sentinel_hub_client
-from app.domains.satellite.models import SatelliteObservation, SatelliteSource
+from app.domains.satellite.models import (
+    SatelliteObservation,
+    SatelliteSource,
+    measured_on_earlier_outline,
+)
 
 
 @dataclass
@@ -57,7 +61,8 @@ class SatelliteIngestService:
             2. If none is usable, try Sentinel-1 passes in the last 12 days.
             3. If both fail, record an ingest miss (no row written).
 
-        An image that is already stored is not downloaded or saved again.
+        An image that is already stored is not downloaded or saved again, unless
+        the plot's outline has changed since: then its reading is replaced.
         """
         # PostGIS geometry -> shapely -> GeoJSON dict for the SH client
         geojson_geom = mapping(to_shape(plot.boundary))
@@ -86,7 +91,8 @@ class SatelliteIngestService:
             geojson_geom, start=on_date - timedelta(days=5), end=on_date
         )
         for day in days:
-            if await self._already_stored(plot.id, source, day):
+            stored = await self._stored_reading(plot.id, source, day)
+            if stored is not None and not measured_on_earlier_outline(stored, plot):
                 return _already_stored_result(plot.id, source)
             s2 = sentinel_hub_client.fetch_sentinel2_bands(geojson_geom, on_day=day)
             if s2 is None:
@@ -99,7 +105,9 @@ class SatelliteIngestService:
                 swir1=s2.swir1,
                 cloud_mask=s2.cloud_mask,
             )
-            self._store(plot, source, s2.acquired_on, cloud_pct=s2.cloud_pct, **optical)
+            self._store(
+                plot, source, s2.acquired_on, stored, cloud_pct=s2.cloud_pct, **optical
+            )
             return IngestResult(plot_id=plot.id, source=source, written=True)
         return None
 
@@ -111,24 +119,41 @@ class SatelliteIngestService:
             geojson_geom, start=on_date - timedelta(days=12), end=on_date
         )
         for day in days:
-            if await self._already_stored(plot.id, source, day):
+            stored = await self._stored_reading(plot.id, source, day)
+            if stored is not None and not measured_on_earlier_outline(stored, plot):
                 return _already_stored_result(plot.id, source)
             s1 = sentinel_hub_client.fetch_sentinel1_bands(geojson_geom, on_day=day)
             if s1 is None:
                 continue
-            self._store(plot, source, s1.acquired_on, **indices.compute_radar(vh=s1.vh, vv=s1.vv))
+            radar = indices.compute_radar(vh=s1.vh, vv=s1.vv)
+            self._store(plot, source, s1.acquired_on, stored, **radar)
             return IngestResult(plot_id=plot.id, source=source, written=True)
         return None
 
-    async def _already_stored(self, plot_id: UUID, source: SatelliteSource, day: date) -> bool:
-        stmt = select(SatelliteObservation.id).where(
+    async def _stored_reading(
+        self, plot_id: UUID, source: SatelliteSource, day: date
+    ) -> SatelliteObservation | None:
+        stmt = select(SatelliteObservation).where(
             SatelliteObservation.plot_id == plot_id,
             SatelliteObservation.source == source,
             SatelliteObservation.acquired_at == _midnight_utc(day),
         )
-        return (await self.session.execute(stmt)).first() is not None
+        return (await self.session.execute(stmt)).scalar_one_or_none()
 
-    def _store(self, plot: Plot, source: SatelliteSource, day: date, **values: float) -> None:
+    def _store(
+        self,
+        plot: Plot,
+        source: SatelliteSource,
+        day: date,
+        stored: SatelliteObservation | None,
+        **values: float,
+    ) -> None:
+        if stored is not None:  # same image, measured again on the new outline
+            for name, value in values.items():
+                setattr(stored, name, value)
+            # Set even if every value came out the same, or it stays outdated.
+            stored.updated_at = func.now()
+            return
         self.session.add(
             SatelliteObservation(
                 farm_id=plot.farm_id,

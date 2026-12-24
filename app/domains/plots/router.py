@@ -4,7 +4,7 @@ from fastapi import APIRouter, status
 
 from app.core.db import SessionDep
 from app.core.tenancy import CurrentUserDep
-from app.domains.plots.schemas import PlotCreate, PlotOut
+from app.domains.plots.schemas import PlotCreate, PlotOut, PlotUpdate
 from app.domains.plots.service import PlotService
 
 router = APIRouter(prefix="/plots", tags=["plots"])
@@ -39,4 +39,14 @@ async def list_plots(session: SessionDep, user: CurrentUserDep) -> list[PlotOut]
 async def get_plot(plot_id: UUID, session: SessionDep, user: CurrentUserDep) -> PlotOut:
     svc = PlotService(session)
     plot = await svc.get(plot_id=plot_id, farm_id=user.require_farm())
+    return PlotOut.model_validate(plot)
+
+
+@router.patch("/{plot_id}", response_model=PlotOut)
+async def update_plot(
+    plot_id: UUID, payload: PlotUpdate, session: SessionDep, user: CurrentUserDep
+) -> PlotOut:
+    user.require_role("owner", "manager")
+    svc = PlotService(session)
+    plot = await svc.update(plot_id=plot_id, farm_id=user.require_farm(), payload=payload)
     return PlotOut.model_validate(plot)

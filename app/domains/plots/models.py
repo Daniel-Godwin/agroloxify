@@ -1,7 +1,7 @@
-from datetime import date
+from datetime import date, datetime
 
 from geoalchemy2 import Geometry
-from sqlalchemy import Boolean, Date, Float, String, false
+from sqlalchemy import Boolean, Date, DateTime, Float, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -35,3 +35,6 @@ class Plot(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base):
     boundary_is_approximate: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # NULL if the outline was never changed. Readings measured before this
+    # moment cover the earlier outline, not the current one.
+    boundary_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

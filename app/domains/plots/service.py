@@ -10,6 +10,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from geoalchemy2.functions import ST_Area, ST_DWithin, ST_GeomFromGeoJSON
+from geoalchemy2.shape import to_shape
 from geoalchemy2.types import Geography
 from shapely.geometry import Polygon, shape
 from sqlalchemy import cast, func, select
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.exceptions import GeofenceViolation, NotFoundError, ValidationError
 from app.domains.plots.models import Plot
+from app.domains.plots.schemas import PlotUpdate
 
 
 # Limits on what the nightly satellite job is asked to fetch. Sentinel-2 pixels
@@ -42,6 +44,43 @@ class PlotService:
         crop: str | None = None,
         boundary_is_approximate: bool = False,
     ) -> Plot:
+        area_ha = await self._measure(boundary_geojson)
+
+        plot = Plot(
+            farm_id=farm_id,
+            name=name,
+            crop=crop,
+            boundary=f"SRID=4326;{shape(boundary_geojson).wkt}",
+            area_ha=area_ha,
+            boundary_is_approximate=boundary_is_approximate,
+        )
+        self.session.add(plot)
+        await self.session.flush()
+        return plot
+
+    async def update(self, *, plot_id: UUID, farm_id: UUID, payload: PlotUpdate) -> Plot:
+        """Change the fields that were sent. A new outline is measured again, and
+        marks the readings taken so far as belonging to the earlier one."""
+        plot = await self.get(plot_id=plot_id, farm_id=farm_id)
+        if payload.name is not None:
+            plot.name = payload.name
+        if "crop" in payload.model_fields_set:
+            plot.crop = payload.crop
+        if payload.boundary_is_approximate is not None:
+            plot.boundary_is_approximate = payload.boundary_is_approximate
+        if payload.boundary is not None:
+            geojson = payload.boundary.model_dump()
+            area_ha = await self._measure(geojson)
+            outline = shape(geojson)
+            if not to_shape(plot.boundary).equals_exact(outline, tolerance=1e-9):
+                plot.boundary = f"SRID=4326;{outline.wkt}"
+                plot.area_ha = area_ha
+                plot.boundary_changed_at = func.now()
+        await self.session.flush()
+        return plot
+
+    async def _measure(self, boundary_geojson: dict) -> float:
+        """Check an outline and return its area in hectares."""
         self._validate_polygon(boundary_geojson)
 
         # PostGIS-computed area in hectares
@@ -59,18 +98,7 @@ class PlotService:
             )
         if area_ha > MAX_AREA_HA:
             raise ValidationError(f"A plot can be at most {MAX_AREA_HA:,.0f} hectares.")
-
-        plot = Plot(
-            farm_id=farm_id,
-            name=name,
-            crop=crop,
-            boundary=f"SRID=4326;{shape(boundary_geojson).wkt}",
-            area_ha=area_ha,
-            boundary_is_approximate=boundary_is_approximate,
-        )
-        self.session.add(plot)
-        await self.session.flush()
-        return plot
+        return area_ha
 
     def _validate_polygon(self, geojson_geom: dict) -> None:
         if geojson_geom.get("type") != "Polygon":

@@ -158,8 +158,8 @@ export function GreennessChart({ points }: { points: GreennessPoint[] }) {
               cx={x(p.time)}
               cy={y(p.value)}
               r={i === active ? 6 : 4}
-              fill={LINE}
-              stroke="white"
+              fill={p.earlierOutline ? "white" : LINE}
+              stroke={p.earlierOutline ? LINE : "white"}
               strokeWidth={2}
             />
           ))}

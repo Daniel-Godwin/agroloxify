@@ -1,7 +1,11 @@
+import Link from "next/link";
+
 import { GreennessChart } from "@/components/dashboard/greenness-chart";
 import { PlotMap } from "@/components/dashboard/plot-map";
+import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -13,12 +17,14 @@ import { describeChange, formatDay, greennessSeries } from "@/lib/greenness";
 interface Props {
   plot: PlotOut;
   observations: ObservationOut[];
+  canEdit: boolean;
 }
 
-export function PlotCard({ plot, observations }: Props) {
+export function PlotCard({ plot, observations, canEdit }: Props) {
   const points = greennessSeries(observations);
   const latest = points.at(-1);
   const change = describeChange(points);
+  const outdated = points.filter((p) => p.earlierOutline).length;
   const crop = plot.crop && plot.crop[0].toUpperCase() + plot.crop.slice(1);
 
   return (
@@ -30,6 +36,18 @@ export function PlotCard({ plot, observations }: Props) {
           {plot.boundary_is_approximate ? "about " : ""}
           {plot.area_ha.toFixed(1)} hectares
         </CardDescription>
+        {canEdit && (
+          <CardAction>
+            <Button asChild variant="outline" size="sm">
+              <Link
+                href={`/dashboard/plots/${plot.id}/edit`}
+                aria-label={`Edit ${plot.name}`}
+              >
+                Edit
+              </Link>
+            </Button>
+          </CardAction>
+        )}
       </CardHeader>
 
       <CardContent className="grid gap-8 lg:grid-cols-[2fr_3fr]">
@@ -67,6 +85,14 @@ export function PlotCard({ plot, observations }: Props) {
                 </span>
               </p>
               <GreennessChart points={points} />
+              {outdated > 0 && (
+                <p className="text-sm text-slate-600">
+                  {outdated === points.length
+                    ? "These readings were"
+                    : "Readings shown as hollow dots were"}{" "}
+                  measured on this plot&apos;s earlier outline.
+                </p>
+              )}
               <details className="text-sm">
                 <summary className="cursor-pointer text-slate-600">
                   Show all {points.length} readings

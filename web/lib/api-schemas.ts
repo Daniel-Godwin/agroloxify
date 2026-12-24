@@ -83,7 +83,8 @@ export const PlotOut = z.object({
 });
 export type PlotOut = z.infer<typeof PlotOut>;
 
-export const PlotCreate = z.object({
+// What the plot form sends, both for a new plot and for changes.
+export const PlotInput = z.object({
   name: z
     .string("Give the plot a name.")
     .trim()
@@ -93,7 +94,7 @@ export const PlotCreate = z.object({
   boundary: PlotOut.shape.boundary,
   boundary_is_approximate: z.boolean(),
 });
-export type PlotCreate = z.infer<typeof PlotCreate>;
+export type PlotInput = z.infer<typeof PlotInput>;
 
 // --- Satellite readings ---
 
@@ -102,6 +103,8 @@ export const ObservationOut = z.object({
   source: z.enum(["S1", "S2", "L8", "L9"]),
   acquired_at: z.string(),
   ndvi_mean: z.number().nullable(),
+  // Missing until the API that sends it is deployed.
+  on_earlier_outline: z.boolean().default(false),
 });
 export type ObservationOut = z.infer<typeof ObservationOut>;
 

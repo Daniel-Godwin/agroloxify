@@ -36,6 +36,7 @@ def _plot(boundary: object) -> SimpleNamespace:
     return SimpleNamespace(
         id=PLOT, farm_id=FARM, name="Main plot", crop="rice", planted_at=None, active=True,
         area_ha=2.5, boundary=boundary, boundary_is_approximate=True,
+        boundary_changed_at=datetime(2026, 12, 24, tzinfo=UTC),
     )
 
 
@@ -68,7 +69,9 @@ def client(monkeypatch: pytest.MonkeyPatch):
                 id=uuid4(), source="S2", acquired_at=datetime(2026, 12, 23, tzinfo=UTC),
                 ndvi_mean=0.52, ndwi_mean=None, ndmi_mean=0.19, evi_mean=0.32,
                 savi_mean=None, rvi_mean=None, cloud_pct=0.0,
+                updated_at=datetime(2026, 12, day, tzinfo=UTC),
             )
+            for day in (23, 25)
         ]
 
     monkeypatch.setattr(PlotService, "get", get)
@@ -87,6 +90,7 @@ async def test_owner_reads_their_plot_history(client: httpx.AsyncClient) -> None
     r = await client.get(f"/api/v1/plots/{PLOT}/observations", headers=_auth(FARM))
     assert r.status_code == 200
     assert r.json()[0]["ndvi_mean"] == 0.52
+    assert [o["on_earlier_outline"] for o in r.json()] == [True, False]
 
 
 async def test_other_farms_and_strangers_are_refused(client: httpx.AsyncClient) -> None:

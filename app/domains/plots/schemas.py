@@ -21,6 +21,15 @@ class PlotCreate(BaseModel):
     boundary_is_approximate: bool = False
 
 
+class PlotUpdate(BaseModel):
+    """Only the fields that are sent change. A null `crop` clears it."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    crop: str | None = Field(default=None, max_length=80)
+    boundary: GeoJSONPolygon | None = None
+    boundary_is_approximate: bool | None = None
+
+
 class PlotOut(BaseModel):
     id: UUID
     farm_id: UUID

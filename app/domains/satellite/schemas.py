@@ -19,5 +19,7 @@ class ObservationOut(BaseModel):
     savi_mean: float | None
     rvi_mean: float | None
     cloud_pct: float | None
+    # Measured before the plot's outline was last changed.
+    on_earlier_outline: bool = False
 
     model_config = {"from_attributes": True}
