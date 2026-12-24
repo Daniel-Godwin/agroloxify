@@ -12,21 +12,27 @@ from __future__ import annotations
 from datetime import timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 
 from app.core import rate_limit
 from app.core.db import SessionDep
+from app.core.email import email_enabled, send_link_email, web_link
+from app.core.exceptions import UnavailableError
 from app.core.tenancy import CurrentUserDep
-from app.domains.users.models import UserRole
+from app.domains.users.models import User, UserRole
 from app.domains.users.schemas import (
     AccessTokenOnly,
+    Done,
+    ForgotPasswordRequest,
     LoginRequest,
     OwnerRegister,
     ProvisionedUserCreate,
     RefreshRequest,
+    ResetPasswordRequest,
     TokenPair,
     UserOut,
     UserUpdate,
+    VerifyEmailRequest,
 )
 from app.domains.users.service import UserService
 
@@ -39,13 +45,18 @@ auth_router = APIRouter(prefix="/auth", tags=["auth"])
     "/register", response_model=UserOut, status_code=status.HTTP_201_CREATED
 )
 async def register_owner(
-    payload: OwnerRegister, request: Request, session: SessionDep
+    payload: OwnerRegister,
+    request: Request,
+    background: BackgroundTasks,
+    session: SessionDep,
 ) -> UserOut:
     await rate_limit.hit_address(
         "register", request, limit=5, window=timedelta(hours=1)
     )
     svc = UserService(session)
     user = await svc.register_owner(payload)
+    if email_enabled():
+        _send_email_check(background, user)
     return UserOut.model_validate(user)
 
 
@@ -83,6 +94,86 @@ async def reissue(session: SessionDep, user: CurrentUserDep) -> AccessTokenOnly:
     return await svc.reissue_access_token(
         user_id=user.id, token_version=user.token_version
     )
+
+
+# The emails leave out the user's name: anyone can sign up with any address and
+# any name, and could otherwise use us to send their own text to strangers.
+
+
+def _send_email_check(background: BackgroundTasks, user: User) -> None:
+    background.add_task(
+        send_link_email,
+        to=user.email or "",
+        subject="Confirm your email for Agroloxify",
+        intro="Please confirm that this is your email address.",
+        button="Confirm my email",
+        link=web_link("/verify-email", UserService.email_check_token(user)),
+        outro="The link works for 3 days. If you did not sign up, ignore this email.",
+    )
+
+
+@auth_router.post("/forgot-password", response_model=Done, status_code=202)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    background: BackgroundTasks,
+    session: SessionDep,
+) -> Done:
+    """Answers the same whether or not the account exists."""
+    if not email_enabled():
+        raise UnavailableError("Password reset by email is not set up yet.")
+    email = payload.email.lower()
+    window = timedelta(hours=1)
+    await rate_limit.hit_address("forgot", request, limit=10, window=window)
+    await rate_limit.hit("forgot-account", email, limit=3, window=window)
+
+    token = await UserService(session).password_reset_token(email=email)
+    if token:
+        background.add_task(
+            send_link_email,
+            to=email,
+            subject="Reset your Agroloxify password",
+            intro="Someone asked to reset the password for your account.",
+            button="Choose a new password",
+            link=web_link("/reset-password", token),
+            outro=(
+                "The link works once, for 1 hour. If you did not ask for this, "
+                "ignore this email and your password stays the same."
+            ),
+        )
+    return Done()
+
+
+@auth_router.post("/reset-password", response_model=TokenPair)
+async def reset_password(
+    payload: ResetPasswordRequest, session: SessionDep
+) -> TokenPair:
+    svc = UserService(session)
+    user, tokens = await svc.reset_password(
+        token=payload.token, password=payload.password
+    )
+    # Someone who guessed too often must be able to use the new password now.
+    await rate_limit.clear("login-account", user.email or "")
+    return tokens
+
+
+@auth_router.post("/verify-email", response_model=Done)
+async def verify_email(payload: VerifyEmailRequest, session: SessionDep) -> Done:
+    await UserService(session).verify_email(token=payload.token)
+    return Done()
+
+
+@auth_router.post("/resend-verification", response_model=Done, status_code=202)
+async def resend_verification(
+    background: BackgroundTasks, session: SessionDep, user: CurrentUserDep
+) -> Done:
+    me = await UserService(session).get_self(user.id)
+    if me.email_check_pending:
+        await rate_limit.hit(
+            "resend-verification", str(me.id), limit=3, window=timedelta(hours=1)
+        )
+        _send_email_check(background, me)
+    return Done()
 
 
 # ---------- /users ----------

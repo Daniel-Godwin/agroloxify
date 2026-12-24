@@ -22,6 +22,12 @@ class UserRepository:
     async def get(self, user_id: UUID) -> User | None:
         return await self.session.get(User, user_id)
 
+    async def get_for_update(self, user_id: UUID) -> User | None:
+        """Locks the row until the transaction ends."""
+        return await self.session.get(
+            User, user_id, with_for_update=True, populate_existing=True
+        )
+
     async def get_by_email(self, email: str) -> User | None:
         stmt = select(User).where(User.email == email.lower())
         return (await self.session.execute(stmt)).scalar_one_or_none()

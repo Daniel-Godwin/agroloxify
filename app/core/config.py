@@ -61,7 +61,10 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
 
     # --- Notifications ---
+    # Account emails need all three; see app/core/email.py.
     resend_api_key: str = ""
+    email_from: str = ""  # e.g. "Agroloxify <accounts@example.com>"
+    web_app_url: str = ""  # where the links in emails lead
     whatsapp_provider: Literal["termii", "meta"] = "termii"
     termii_api_key: str = ""
     termii_sender_id: str = ""

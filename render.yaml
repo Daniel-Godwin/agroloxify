@@ -19,6 +19,12 @@ services:
         generateValue: true
       - key: WEB_PROXY_SECRET
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: WEB_APP_URL
+        value: https://agroloxify.vercel.app
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_ACCESS_KEY_ID

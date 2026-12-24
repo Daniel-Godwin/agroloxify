@@ -3,6 +3,7 @@
 // Posts to our /api/auth/login route, which calls the backend and sets the
 // session cookies.
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -70,6 +71,14 @@ export function LoginForm() {
         required
         disabled={submitting}
       />
+      <p className="text-right">
+        <Link
+          href="/forgot-password"
+          className="font-medium text-primary underline"
+        >
+          Forgot password?
+        </Link>
+      </p>
       <FormError message={error} />
       <Button
         type="submit"

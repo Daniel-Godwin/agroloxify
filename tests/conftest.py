@@ -65,3 +65,11 @@ def rate_limit_counts(request, monkeypatch):
     monkeypatch.setattr(rate_limit, "_count_hit", count_hit)
     monkeypatch.setattr(rate_limit, "_forget", forget)
     return counts
+
+
+@pytest.fixture(autouse=True)
+def quick_password_hashes(monkeypatch):
+    """bcrypt is slow on purpose. The fewest rounds it allows keep tests fast."""
+    from app.core import security
+
+    monkeypatch.setattr(security, "_BCRYPT_ROUNDS", 4)

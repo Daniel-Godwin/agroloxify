@@ -83,6 +83,23 @@ def create_refresh_token(*, user_id: UUID, token_version: int = 0) -> str:
     return jwt.encode(payload, settings.app_secret_key, algorithm=settings.jwt_algorithm)
 
 
+def create_email_token(
+    *, user_id: UUID, email: str, purpose: str, token_version: int, ttl: timedelta
+) -> str:
+    """A link token sent to `email`. `purpose` becomes the token's type, so a
+    token for one purpose is refused for every other."""
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(user_id),
+        "email": email,
+        "ver": token_version,
+        "iat": int(now.timestamp()),
+        "exp": int((now + ttl).timestamp()),
+        "typ": purpose,
+    }
+    return jwt.encode(payload, settings.app_secret_key, algorithm=settings.jwt_algorithm)
+
+
 def decode_token(token: str) -> dict[str, Any]:
     try:
         return jwt.decode(token, settings.app_secret_key, algorithms=[settings.jwt_algorithm])

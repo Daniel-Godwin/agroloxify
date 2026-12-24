@@ -19,6 +19,11 @@ export const AccessTokenOnly = z.object({
 });
 export type AccessTokenOnly = z.infer<typeof AccessTokenOnly>;
 
+const NewPassword = z
+  .string("Choose a password.")
+  .min(10, "Your password needs at least 10 characters.")
+  .max(128, "Your password can have at most 128 characters.");
+
 // Same limits as OwnerRegister on the backend, with messages people can act on.
 export const SignUpRequest = z.object({
   full_name: z
@@ -30,11 +35,17 @@ export const SignUpRequest = z.object({
     .string("Enter your email address.")
     .trim()
     .pipe(z.email("Enter a valid email address.")),
-  password: z
-    .string("Choose a password.")
-    .min(10, "Your password needs at least 10 characters.")
-    .max(128, "Your password can have at most 128 characters."),
+  password: NewPassword,
 });
+
+export const ForgotPasswordRequest = SignUpRequest.pick({ email: true });
+
+export const ResetPasswordRequest = z.object({
+  token: z.string().min(1),
+  password: NewPassword,
+});
+
+export const VerifyEmailRequest = z.object({ token: z.string().min(1) });
 
 // --- Users ---
 
@@ -48,6 +59,8 @@ export const UserOut = z.object({
   language: z.string(),
   whatsapp_opt_in: z.boolean(),
   is_active: z.boolean(),
+  // Missing until the API that sends it is deployed.
+  email_check_pending: z.boolean().default(false),
   created_at: z.string(),
 });
 export type UserOut = z.infer<typeof UserOut>;

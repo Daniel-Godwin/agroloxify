@@ -6,6 +6,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { ConfirmEmailNotice } from "@/components/dashboard/confirm-email-notice";
 import { CreateFarmCard } from "@/components/dashboard/create-farm-card";
 import { FarmSummaryCard } from "@/components/dashboard/farm-summary-card";
 import { LogoutButton } from "@/components/dashboard/logout-button";
@@ -120,6 +121,9 @@ export default async function DashboardPage() {
       </header>
 
       <main className="mx-auto max-w-5xl space-y-6 px-6 py-8">
+        {user.email && user.email_check_pending && (
+          <ConfirmEmailNotice email={user.email} />
+        )}
         {farm ? (
           <>
             {canManagePlots && plots.length === 0 && (

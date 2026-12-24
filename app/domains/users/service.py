@@ -11,6 +11,7 @@ Business rules enforced here:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +26,7 @@ from app.core.exceptions import (
 )
 from app.core.security import (
     create_access_token,
+    create_email_token,
     create_refresh_token,
     decode_token,
     hash_password,
@@ -40,6 +42,8 @@ from app.domains.users.schemas import (
     TokenPair,
     UserUpdate,
 )
+_RESET_TTL = timedelta(hours=1)
+_VERIFY_TTL = timedelta(days=3)
 
 # Checked when no user matches, so that a miss takes as long as a wrong password.
 _NO_USER_HASH = hash_password("no such user")
@@ -121,12 +125,7 @@ class UserService:
         if user is None or not user.is_active or not matches:
             raise AuthenticationError("Invalid credentials")
 
-        return TokenPair(
-            access_token=self._access_token(user),
-            refresh_token=create_refresh_token(
-                user_id=user.id, token_version=user.token_version
-            ),
-        )
+        return self._token_pair(user)
 
     async def refresh(self, *, refresh_token: str) -> AccessTokenOnly:
         payload = decode_token(refresh_token)
@@ -149,6 +148,14 @@ class UserService:
             raise AuthenticationError("Sign in again")
         return AccessTokenOnly(access_token=self._access_token(user))
 
+    def _token_pair(self, user: User) -> TokenPair:
+        return TokenPair(
+            access_token=self._access_token(user),
+            refresh_token=create_refresh_token(
+                user_id=user.id, token_version=user.token_version
+            ),
+        )
+
     @staticmethod
     def _access_token(user: User) -> str:
         return create_access_token(
@@ -157,6 +164,66 @@ class UserService:
             role=str(user.role),
             token_version=user.token_version,
         )
+
+    # ---------- email links ----------
+
+    async def password_reset_token(self, *, email: str) -> str | None:
+        """None when no active account has this address."""
+        user = await self.repo.get_by_email(email)
+        if user is None or not user.is_active or user.email is None:
+            return None
+        return create_email_token(
+            user_id=user.id,
+            email=user.email,
+            purpose="reset_password",
+            token_version=user.token_version,
+            ttl=_RESET_TTL,
+        )
+
+    async def reset_password(self, *, token: str, password: str) -> tuple[User, TokenPair]:
+        """Set a new password and end all earlier sign-ins. Raising the token
+        version also makes the link itself work only once."""
+        user = await self._user_from_link(token, "reset_password")
+        user.password_hash = hash_password(password)
+        user.token_version += 1
+        # Opening the link proves the address is theirs.
+        user.email_verified_at = user.email_verified_at or datetime.now(UTC)
+        await self.session.flush()
+        return user, self._token_pair(user)
+
+    @staticmethod
+    def email_check_token(user: User) -> str:
+        return create_email_token(
+            user_id=user.id,
+            email=user.email or "",
+            purpose="verify_email",
+            token_version=user.token_version,
+            ttl=_VERIFY_TTL,
+        )
+
+    async def verify_email(self, *, token: str) -> None:
+        user = await self._user_from_link(token, "verify_email")
+        user.email_verified_at = user.email_verified_at or datetime.now(UTC)
+        await self.session.flush()
+
+    async def _user_from_link(self, token: str, purpose: str) -> User:
+        problem = ValidationError("This link has expired or was already used.")
+        try:
+            payload = decode_token(token)
+        except AuthenticationError as e:
+            raise problem from e
+        if payload.get("typ") != purpose:
+            raise problem
+        # Locked, so two requests with one link cannot both pass.
+        user = await self.repo.get_for_update(UUID(payload["sub"]))
+        if (
+            user is None
+            or not user.is_active
+            or user.token_version != payload["ver"]
+            or user.email != payload["email"]
+        ):
+            raise problem
+        return user
 
     # ---------- read / update ----------
 

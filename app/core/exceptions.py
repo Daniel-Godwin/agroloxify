@@ -42,6 +42,11 @@ class AuthorizationError(AppError):
     code = "authorization_error"
 
 
+class UnavailableError(AppError):
+    status_code = 503
+    code = "unavailable"
+
+
 class RateLimitedError(AppError):
     status_code = 429
     code = "rate_limited"

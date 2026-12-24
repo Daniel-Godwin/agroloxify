@@ -82,6 +82,25 @@ class AccessTokenOnly(BaseModel):
     token_type: Literal["bearer"] = "bearer"
 
 
+# ------------------ Email links ------------------
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(max_length=4096)
+    password: str = Field(min_length=10, max_length=128)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(max_length=4096)
+
+
+class Done(BaseModel):
+    ok: Literal[True] = True
+
+
 # ------------------ Read-side ------------------
 
 class UserOut(BaseModel):
@@ -94,6 +113,7 @@ class UserOut(BaseModel):
     language: str
     whatsapp_opt_in: bool
     is_active: bool
+    email_check_pending: bool
     created_at: datetime
 
     model_config = {"from_attributes": True}
