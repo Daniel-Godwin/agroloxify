@@ -64,5 +64,7 @@ async def get_session() -> AsyncIterator[AsyncSession]:
             raise
 
 
-# Convenience alias for router signatures
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+# Convenience alias for router signatures. scope="function" commits before the
+# response is sent. FastAPI's default commits after it, so a client could be told
+# "created" for a row that its next request (sign in, reissue) cannot see yet.
+SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]

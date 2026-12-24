@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -66,7 +67,11 @@ class UserService:
             whatsapp_opt_in=False,
             is_active=True,
         )
-        return await self.repo.add(user)
+        try:
+            return await self.repo.add(user)
+        except IntegrityError as e:
+            # Two sign-ups with the same email at once: both pass the check above.
+            raise ConflictError("An account with this email already exists") from e
 
     # ---------- provisioning ----------
 

@@ -19,6 +19,23 @@ export const AccessTokenOnly = z.object({
 });
 export type AccessTokenOnly = z.infer<typeof AccessTokenOnly>;
 
+// Same limits as OwnerRegister on the backend, with messages people can act on.
+export const SignUpRequest = z.object({
+  full_name: z
+    .string("Enter your name.")
+    .trim()
+    .min(1, "Enter your name.")
+    .max(200, "That name is too long."),
+  email: z
+    .string("Enter your email address.")
+    .trim()
+    .pipe(z.email("Enter a valid email address.")),
+  password: z
+    .string("Choose a password.")
+    .min(10, "Your password needs at least 10 characters.")
+    .max(128, "Your password can have at most 128 characters."),
+});
+
 // --- Users ---
 
 export const UserOut = z.object({

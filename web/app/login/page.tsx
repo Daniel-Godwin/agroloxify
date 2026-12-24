@@ -4,6 +4,7 @@
 // The submit calls our Next.js /api/auth/login route, which handles the
 // backend call and cookie setting.
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -64,7 +65,7 @@ export default function LoginPage() {
         </CardHeader>
 
         <form onSubmit={onSubmit}>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-4 pb-6">
             <div className="space-y-2">
               <Label htmlFor="identifier">Email or phone</Label>
               <Input
@@ -98,7 +99,7 @@ export default function LoginPage() {
             )}
           </CardContent>
 
-          <CardFooter>
+          <CardFooter className="flex-col gap-4">
             <Button
               type="submit"
               className="w-full"
@@ -106,6 +107,12 @@ export default function LoginPage() {
             >
               {submitting ? "Signing in..." : "Sign in"}
             </Button>
+            <p className="text-sm text-slate-600">
+              New to Agroloxify?{" "}
+              <Link href="/signup" className="font-medium underline">
+                Create an account
+              </Link>
+            </p>
           </CardFooter>
         </form>
       </Card>
