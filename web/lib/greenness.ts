@@ -1,6 +1,6 @@
 // Turns stored satellite readings into the greenness (NDVI) series we show.
 
-import type { ObservationOut } from "./api-schemas";
+import type { ObservationOut, PossibleCutOut } from "./api-schemas";
 
 export interface GreennessPoint {
   time: number; // midnight UTC of the day the image was taken
@@ -36,6 +36,22 @@ const fullDate = new Intl.DateTimeFormat("en-GB", {
 
 export function formatDay(time: number): string {
   return fullDate.format(time);
+}
+
+/** "between 15 Feb 2026 and 20 Feb 2026" */
+export function describeCut(cut: PossibleCutOut): string {
+  return `between ${formatDay(Date.parse(cut.after))} and ${formatDay(Date.parse(cut.before))}`;
+}
+
+/** The dates a set of charts should cover, so that they line up. */
+export function dateRange(
+  points: GreennessPoint[],
+  cuts: PossibleCutOut[],
+): [from: number, to: number] {
+  const times = points
+    .map((p) => p.time)
+    .concat(cuts.flatMap((c) => [Date.parse(c.after), Date.parse(c.before)]));
+  return [Math.min(...times), Math.max(...times)];
 }
 
 export function describeChange(points: GreennessPoint[]): string | null {

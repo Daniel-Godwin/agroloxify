@@ -9,7 +9,7 @@ import { z } from "zod";
 import { CreateFarmCard } from "@/components/dashboard/create-farm-card";
 import { FarmSummaryCard } from "@/components/dashboard/farm-summary-card";
 import { LogoutButton } from "@/components/dashboard/logout-button";
-import { PlotCard } from "@/components/dashboard/plot-card";
+import { PlotCard, type PlotWithReadings } from "@/components/dashboard/plot-card";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -18,29 +18,51 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { FarmOut, ObservationOut, PlotOut, UserOut } from "@/lib/api-schemas";
+import {
+  FarmOut,
+  ObservationOut,
+  PlotOut,
+  PossibleCutOut,
+  UserOut,
+} from "@/lib/api-schemas";
 import { BackendCallError, callBackend } from "@/lib/backend-client";
 import { getAccessToken } from "@/lib/session";
 
+async function loadPossibleCuts(plotId: string, token: string) {
+  try {
+    return z
+      .array(PossibleCutOut)
+      .parse(
+        await callBackend<unknown>(`/api/v1/plots/${plotId}/possible-cuts`, {
+          token,
+        }),
+      );
+  } catch (error) {
+    // The API that has these may not be deployed yet.
+    if (error instanceof BackendCallError && error.status === 404) return [];
+    throw error;
+  }
+}
+
 // Every active plot on the farm, each with its satellite readings.
-async function loadPlots(token: string) {
+async function loadPlots(token: string): Promise<PlotWithReadings[]> {
   const plots = z
     .array(PlotOut)
     .parse(await callBackend<unknown>("/api/v1/plots", { token }));
   return Promise.all(
     plots
       .filter((plot) => plot.active)
-      .map(async (plot) => ({
-        plot,
-        observations: z
-          .array(ObservationOut)
-          .parse(
-            await callBackend<unknown>(
-              `/api/v1/plots/${plot.id}/observations`,
-              { token },
-            ),
-          ),
-      })),
+      .map(async (plot) => {
+        const [observations, possibleCuts] = await Promise.all([
+          callBackend<unknown>(`/api/v1/plots/${plot.id}/observations`, { token }),
+          loadPossibleCuts(plot.id, token),
+        ]);
+        return {
+          plot,
+          observations: z.array(ObservationOut).parse(observations),
+          possibleCuts,
+        };
+      }),
   );
 }
 
@@ -77,6 +99,10 @@ export default async function DashboardPage() {
   }
 
   const plots = farm ? await loadPlots(token) : [];
+  // Sections are shown on the card of the plot they belong to.
+  const wholePlots = plots.filter(
+    ({ plot }) => !plots.some((other) => other.plot.id === plot.part_of_id),
+  );
   const canManagePlots = user.role !== "worker";
 
   return (
@@ -119,11 +145,13 @@ export default async function DashboardPage() {
                 </Button>
               </div>
             )}
-            {plots.map(({ plot, observations }) => (
+            {wholePlots.map((whole) => (
               <PlotCard
-                key={plot.id}
-                plot={plot}
-                observations={observations}
+                key={whole.plot.id}
+                whole={whole}
+                sections={plots.filter(
+                  ({ plot }) => plot.part_of_id === whole.plot.id,
+                )}
                 canEdit={canManagePlots}
               />
             ))}

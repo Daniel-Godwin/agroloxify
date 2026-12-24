@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import type { PossibleCutOut } from "@/lib/api-schemas";
 import { formatDay, type GreennessPoint } from "@/lib/greenness";
 
 const HEIGHT = 260;
 const MARGIN = { top: 12, right: 20, bottom: 28, left: 36 };
 const Y_TICKS = [0, 0.2, 0.4, 0.6, 0.8, 1];
 const LINE = "#008a17";
+const CUT = "#f59e0b";
+const MONTH_LABEL_WIDTH = 44;
 
 const monthLabel = new Intl.DateTimeFormat("en-GB", {
   month: "short",
@@ -25,7 +28,13 @@ function monthStarts(from: number, to: number): number[] {
   }
 }
 
-export function GreennessChart({ points }: { points: GreennessPoint[] }) {
+interface Props {
+  points: GreennessPoint[];
+  cuts: PossibleCutOut[];
+  range: [from: number, to: number];
+}
+
+export function GreennessChart({ points, cuts, range: [first, last] }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState<number | null>(null);
@@ -40,8 +49,6 @@ export function GreennessChart({ points }: { points: GreennessPoint[] }) {
     return () => observer.disconnect();
   }, []);
 
-  const first = points[0].time;
-  const last = points[points.length - 1].time;
   const plotRight = width - MARGIN.right;
   const plotBottom = HEIGHT - MARGIN.bottom;
 
@@ -75,6 +82,10 @@ export function GreennessChart({ points }: { points: GreennessPoint[] }) {
   }
 
   const point = active === null ? null : points[active];
+  const months = monthStarts(first, last);
+  const labelEvery = Math.ceil(
+    (months.length * MONTH_LABEL_WIDTH) / Math.max(1, plotRight - MARGIN.left),
+  );
   const path = points
     .map((p, i) => `${i ? "L" : "M"}${x(p.time)},${y(p.value)}`)
     .join("");
@@ -116,7 +127,21 @@ export function GreennessChart({ points }: { points: GreennessPoint[] }) {
               </text>
             </g>
           ))}
-          {monthStarts(first, last).map((time) => (
+          {cuts.map((cut) => {
+            const from = x(Date.parse(cut.after));
+            return (
+              <rect
+                key={cut.after}
+                x={from}
+                y={MARGIN.top}
+                width={Math.max(4, x(Date.parse(cut.before)) - from)}
+                height={plotBottom - MARGIN.top}
+                fill={CUT}
+                fillOpacity={0.35}
+              />
+            );
+          })}
+          {months.map((time, i) => (
             <g key={time}>
               <line
                 x1={x(time)}
@@ -131,7 +156,7 @@ export function GreennessChart({ points }: { points: GreennessPoint[] }) {
                 textAnchor="middle"
                 className="fill-slate-500 text-xs"
               >
-                {`1 ${monthLabel.format(time)}`}
+                {i % labelEvery === 0 && `1 ${monthLabel.format(time)}`}
               </text>
             </g>
           ))}
