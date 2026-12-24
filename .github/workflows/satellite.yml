@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       days:
-        description: How many days back to check (1 to 90)
+        description: How many days back to check (1 to 400)
         default: "7"
 
 permissions:
@@ -20,7 +20,7 @@ jobs:
   ingest:
     name: Collect and save new readings
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

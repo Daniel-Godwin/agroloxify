@@ -32,21 +32,20 @@ class FakeSession:
     def __init__(self) -> None:
         self.rows: list = []
 
-    def add(self, row) -> None:
-        row.updated_at = datetime.now(UTC)
+    def add(self, row: object) -> None:
         self.rows.append(row)
 
     async def execute(self, stmt) -> SimpleNamespace:
         wanted = stmt.compile().params
         key = (wanted["plot_id_1"], wanted["source_1"], wanted["acquired_at_1"])
         hit = next((r for r in self.rows if (r.plot_id, r.source, r.acquired_at) == key), None)
-        return SimpleNamespace(scalar_one_or_none=lambda: hit)
+        return SimpleNamespace(first=lambda: hit)
 
 
 @pytest.fixture
 def plot() -> SimpleNamespace:
     boundary = from_shape(box(12.0, 9.0, 12.01, 9.01), srid=4326)
-    return SimpleNamespace(id=uuid4(), farm_id=uuid4(), boundary=boundary, boundary_changed_at=None)
+    return SimpleNamespace(id=uuid4(), farm_id=uuid4(), boundary=boundary)
 
 
 def _optical(day: date) -> client.OpticalBands:
@@ -121,21 +120,34 @@ async def test_provider_failure_is_reported_as_such(monkeypatch, plot) -> None:
     assert session.rows == []
 
 
-async def test_reading_is_replaced_after_the_outline_changes(monkeypatch, plot) -> None:
-    downloads = _setup(monkeypatch, s2_days=[date(2026, 12, 4)])
-    session = FakeSession()
-    service = SatelliteIngestService(session)
-    await service.ingest_plot(plot, on_date=RUN_DAY)
-    (row,) = session.rows
-    row.ndvi_mean = 0.99
 
-    plot.boundary_changed_at = datetime.now(UTC)
-    again = await service.ingest_plot(plot, on_date=RUN_DAY)
+class OutdatedSession:
+    """Answers the "which readings are outdated?" query with fixed rows."""
 
-    assert again.written and session.rows == [row]  # same row, not a second one
-    assert row.ndvi_mean == pytest.approx(1 / 3)
-    assert len(downloads) == 2
+    def __init__(self, pairs: list) -> None:
+        self.pairs = pairs
 
-    # Now measured on the new outline, so the next night leaves it alone.
-    row.updated_at = datetime.now(UTC)
-    assert not (await service.ingest_plot(plot, on_date=RUN_DAY)).written
+    async def execute(self, _stmt) -> SimpleNamespace:
+        return SimpleNamespace(all=lambda: self.pairs)
+
+
+async def test_old_readings_are_measured_again_on_a_changed_outline(monkeypatch, plot) -> None:
+    clear, cloudy = date(2026, 6, 4), date(2026, 6, 9)
+    downloads = _setup(monkeypatch, cloudy=[cloudy])
+    readings = [
+        SimpleNamespace(
+            source=source, acquired_at=datetime(day.year, day.month, day.day, tzinfo=UTC),
+            ndvi_mean=0.99, rvi_mean=9.0, updated_at="before",
+        )
+        for source, day in [("S2", clear), ("S2", cloudy), ("S1", clear)]
+    ]
+    results = await SatelliteIngestService(
+        OutdatedSession([(r, plot) for r in readings])
+    ).remeasure_changed_plots()
+
+    assert [r.written for r in results] == [True, False, True]
+    assert downloads == [clear, cloudy]
+    optical, still_old, radar = readings
+    assert optical.ndvi_mean == pytest.approx(1 / 3) and optical.updated_at != "before"
+    assert still_old.ndvi_mean == 0.99 and still_old.updated_at == "before"
+    assert radar.rvi_mean != 9.0 and radar.updated_at != "before"

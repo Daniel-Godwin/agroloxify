@@ -40,6 +40,10 @@ def events(monkeypatch) -> list:
         def __init__(self, session) -> None:
             pass
 
+        async def remeasure_changed_plots(self) -> list:
+            seen.append("remeasure")
+            return [SimpleNamespace(written=True, reason=None)]
+
         async def ingest_all_active_plots(self, *, on_date: date) -> list:
             seen.append(on_date)
             failed = on_date == date(2026, 12, 24)
@@ -56,15 +60,16 @@ def events(monkeypatch) -> list:
 async def test_each_recent_day_is_committed_before_the_next(events) -> None:
     counts = await job.ingest_recent_days(date(2026, 12, 25), days=3)
     assert events == [
+        "remeasure", "commit",
         date(2026, 12, 23), "commit", date(2026, 12, 24), "commit", date(2026, 12, 25), "commit",
     ]
-    assert counts == {"plots": 2, "written": 2, "failed": 1}
+    assert counts == {"plots": 2, "written": 2, "remeasured": 1, "failed": 1}
 
 
 @pytest.mark.parametrize(("failed", "exit_code"), [(0, 0), (1, 1)])
 def test_a_provider_failure_fails_the_run(monkeypatch, failed, exit_code) -> None:
     async def fake_run(days: int) -> dict[str, int]:
-        return {"plots": 1, "written": 0, "failed": failed}
+        return {"plots": 1, "written": 0, "remeasured": 0, "failed": failed}
 
     monkeypatch.setattr(job, "_run", fake_run)
     monkeypatch.setattr("sys.argv", ["ingest_satellite"])
