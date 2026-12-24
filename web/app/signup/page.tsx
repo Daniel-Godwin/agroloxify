@@ -60,9 +60,12 @@ export default function SignUpPage() {
     <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle className="text-2xl">Create your account</CardTitle>
+          <CardTitle className="text-2xl">
+            Create your Agroloxify account
+          </CardTitle>
           <CardDescription>
-            For farm owners. You add your farm in the next step.
+            Agroloxify shows farm owners how their crops are doing, from satellite
+            images. You add your farm in the next step.
           </CardDescription>
         </CardHeader>
 
