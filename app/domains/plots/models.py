@@ -1,7 +1,9 @@
 from datetime import date, datetime
+from uuid import UUID
 
 from geoalchemy2 import Geometry
-from sqlalchemy import Boolean, Date, DateTime, Float, String, false
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, String, false
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -14,6 +16,9 @@ class Plot(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base):
     - `boundary` is a PostGIS Polygon in WGS84 (SRID 4326)
     - `area_ha` is derived from ST_Area(geography(boundary)) at write time
     - Plots are the unit of assignment, geofence check, and satellite observation
+    - A plot can be a section of another one, for a field whose parts are planted
+      at different times. Each section gets its own readings, because the average
+      over the whole field would hide what happens in either part.
     """
 
     __tablename__ = "plots"
@@ -22,6 +27,10 @@ class Plot(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base):
     crop: Mapped[str | None] = mapped_column(String(80))
     planted_at: Mapped[date | None] = mapped_column(Date)
     expected_harvest_at: Mapped[date | None] = mapped_column(Date)
+    # The plot this one is a section of, or NULL for a plot of its own.
+    part_of_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("plots.id", ondelete="CASCADE"), index=True
+    )
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # Polygon geometry, WGS84

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -21,5 +21,16 @@ class ObservationOut(BaseModel):
     cloud_pct: float | None
     # Measured before the plot's outline was last changed.
     on_earlier_outline: bool = False
+
+    model_config = {"from_attributes": True}
+
+
+class PossibleCutOut(BaseModel):
+    """A sudden radar drop between two passes. A harvest looks like this, but so
+    can clearing, ploughing or flooding, so never present it as confirmed."""
+
+    after: date
+    before: date
+    fall_db: float
 
     model_config = {"from_attributes": True}

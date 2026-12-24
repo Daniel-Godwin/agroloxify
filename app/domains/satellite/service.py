@@ -1,8 +1,8 @@
 """Satellite ingest orchestration.
 
-For each active plot on a given date, attempt an S2 pass. If cloud cover
-disqualifies it, fall back to S1. Each image is stored once per plot, dated by
-the day it was taken.
+For each active plot, store every Sentinel-2 image that is clear enough, dated by
+the day it was taken, and every Sentinel-1 radar pass, which clouds don't affect.
+Each image is stored once per plot.
 
 This service is called every night by app/ingest_satellite.py, and can also run
 from the Celery beat scheduler (see app/workers/satellite.py).
@@ -10,8 +10,9 @@ from the Celery beat scheduler (see app/workers/satellite.py).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from collections.abc import AsyncIterator
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, time
 from uuid import UUID
 
 from geoalchemy2.shape import to_shape
@@ -26,13 +27,18 @@ from app.core.logging import log
 from app.domains.farms import models as _farms  # noqa: F401
 from app.domains.plots.models import Plot
 from app.domains.satellite import indices, sentinel_hub_client
-from app.domains.satellite.models import SatelliteObservation, SatelliteSource
+from app.domains.satellite.models import (
+    RadarPass,
+    SatelliteObservation,
+    SatelliteSource,
+    measured_on_earlier_outline,
+)
 
 
 @dataclass
 class IngestResult:
     plot_id: UUID
-    source: SatelliteSource | None
+    source: SatelliteSource
     written: bool
     reason: str | None = None
 
@@ -41,8 +47,9 @@ def _midnight_utc(day: date) -> datetime:
     return datetime.combine(day, time.min, tzinfo=UTC)
 
 
-def _already_stored_result(plot_id: UUID, source: SatelliteSource) -> IngestResult:
-    return IngestResult(plot_id=plot_id, source=source, written=False, reason="already_stored")
+def _provider_error(plot: Plot, source: SatelliteSource, error: Exception) -> IngestResult:
+    log.error("satellite.provider_error", plot_id=str(plot.id), error=str(error))
+    return IngestResult(plot.id, source, False, "provider_error")
 
 
 def _measure(source: SatelliteSource, geojson_geom: dict, day: date) -> dict[str, float] | None:
@@ -65,92 +72,100 @@ def _measure(source: SatelliteSource, geojson_geom: dict, day: date) -> dict[str
 
 
 class SatelliteIngestService:
+    """Yields one result per image, so that the caller can commit after each and
+    keep what was saved if a later image fails."""
+
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def ingest_plot(self, plot: Plot, *, on_date: date) -> IngestResult:
-        """Store the newest usable image of one plot, as of `on_date`.
+    async def active_plots(self) -> list[Plot]:
+        stmt = select(Plot).where(Plot.active.is_(True)).order_by(Plot.created_at)
+        return list((await self.session.execute(stmt)).scalars().all())
 
-        Strategy:
-            1. Try Sentinel-2 passes in the 5 days up to `on_date`, newest first.
-            2. If none is usable, try Sentinel-1 passes in the last 12 days.
-            3. If both fail, record an ingest miss (no row written).
+    async def ingest_plot(
+        self, plot: Plot, *, start: date, end: date
+    ) -> AsyncIterator[IngestResult]:
+        """Store every usable image of one plot taken in [start, end].
 
-        An image that is already stored is not downloaded or saved again.
+        Images that are already stored are not downloaded or saved again.
         """
-        # PostGIS geometry -> shapely -> GeoJSON dict for the SH client
         geojson_geom = mapping(to_shape(plot.boundary))
-        try:
-            result = await self._ingest_optical(plot, geojson_geom, on_date)
-            if result is None:
-                result = await self._ingest_radar(plot, geojson_geom, on_date)
-        except sentinel_hub_client.SatelliteProviderError as e:
-            log.error("satellite.provider_error", plot_id=str(plot.id), error=str(e))
-            return IngestResult(
-                plot_id=plot.id, source=None, written=False, reason="provider_error"
-            )
-        if result is not None:
-            return result
-
-        log.info("satellite.no_data", plot_id=str(plot.id), on_date=on_date.isoformat())
-        return IngestResult(
-            plot_id=plot.id, source=None, written=False, reason="no_acquisition_in_window"
-        )
+        async for result in self._ingest_optical(plot, geojson_geom, start, end):
+            yield result
+        async for result in self._ingest_radar(plot, geojson_geom, start, end):
+            yield result
 
     async def _ingest_optical(
-        self, plot: Plot, geojson_geom: dict, on_date: date
-    ) -> IngestResult | None:
+        self, plot: Plot, geojson_geom: dict, start: date, end: date
+    ) -> AsyncIterator[IngestResult]:
         source = SatelliteSource.SENTINEL_2
-        days = sentinel_hub_client.find_sentinel2_days(
-            geojson_geom, start=on_date - timedelta(days=5), end=on_date
+        stmt = select(SatelliteObservation.acquired_at).where(
+            SatelliteObservation.plot_id == plot.id, SatelliteObservation.source == source
         )
+        stored = set((await self.session.execute(stmt)).scalars().all())
+        try:
+            days = sentinel_hub_client.find_sentinel2_days(geojson_geom, start=start, end=end)
+        except sentinel_hub_client.SatelliteProviderError as e:
+            yield _provider_error(plot, source, e)
+            return
         for day in days:
-            if await self._already_stored(plot.id, source, day):
-                return _already_stored_result(plot.id, source)
-            values = _measure(source, geojson_geom, day)
-            if values is None:
+            if _midnight_utc(day) in stored:
                 continue
-            self._store(plot, source, day, **values)
-            return IngestResult(plot_id=plot.id, source=source, written=True)
-        return None
+            try:
+                values = _measure(source, geojson_geom, day)
+            except sentinel_hub_client.SatelliteProviderError as e:
+                yield _provider_error(plot, source, e)
+                continue
+            if values is None:
+                yield IngestResult(plot.id, source, False, "no_usable_image")
+                continue
+            self.session.add(
+                SatelliteObservation(
+                    farm_id=plot.farm_id,
+                    plot_id=plot.id,
+                    source=source,
+                    acquired_at=_midnight_utc(day),
+                    **values,
+                )
+            )
+            yield IngestResult(plot.id, source, True)
 
     async def _ingest_radar(
-        self, plot: Plot, geojson_geom: dict, on_date: date
-    ) -> IngestResult | None:
+        self, plot: Plot, geojson_geom: dict, start: date, end: date
+    ) -> AsyncIterator[IngestResult]:
+        """Store the passes in [start, end], and measure again those of any age
+        that were taken on an outline that has changed since."""
         source = SatelliteSource.SENTINEL_1
-        days = sentinel_hub_client.find_sentinel1_days(
-            geojson_geom, start=on_date - timedelta(days=12), end=on_date
-        )
-        for day in days:
-            if await self._already_stored(plot.id, source, day):
-                return _already_stored_result(plot.id, source)
-            values = _measure(source, geojson_geom, day)
-            if values is None:
+        stmt = select(RadarPass).where(RadarPass.plot_id == plot.id)
+        stored = {row.acquired_at: row for row in (await self.session.execute(stmt)).scalars()}
+        outdated = [t for t, row in stored.items() if measured_on_earlier_outline(row, plot)]
+        try:
+            found = sentinel_hub_client.find_radar_passes(geojson_geom, start=start, end=end)
+        except sentinel_hub_client.SatelliteProviderError as e:
+            yield _provider_error(plot, source, e)
+            return
+        for acquired_at in sorted({t for t in found if t not in stored} | set(outdated)):
+            try:
+                strength = sentinel_hub_client.fetch_radar_strength(
+                    geojson_geom, acquired_at=acquired_at
+                )
+            except sentinel_hub_client.SatelliteProviderError as e:
+                yield _provider_error(plot, source, e)
                 continue
-            self._store(plot, source, day, **values)
-            return IngestResult(plot_id=plot.id, source=source, written=True)
-        return None
+            if strength is None:
+                yield IngestResult(plot.id, source, False, "no_usable_image")
+                continue
+            row = stored.get(acquired_at)
+            if row is None:
+                row = RadarPass(farm_id=plot.farm_id, plot_id=plot.id, acquired_at=acquired_at)
+                self.session.add(row)
+            for name, value in asdict(strength).items():
+                setattr(row, name, value)
+            # Set even if every value came out the same, or it stays outdated.
+            row.updated_at = func.now()
+            yield IngestResult(plot.id, source, True)
 
-    async def _already_stored(self, plot_id: UUID, source: SatelliteSource, day: date) -> bool:
-        stmt = select(SatelliteObservation.id).where(
-            SatelliteObservation.plot_id == plot_id,
-            SatelliteObservation.source == source,
-            SatelliteObservation.acquired_at == _midnight_utc(day),
-        )
-        return (await self.session.execute(stmt)).first() is not None
-
-    def _store(self, plot: Plot, source: SatelliteSource, day: date, **values: float) -> None:
-        self.session.add(
-            SatelliteObservation(
-                farm_id=plot.farm_id,
-                plot_id=plot.id,
-                source=source,
-                acquired_at=_midnight_utc(day),
-                **values,
-            )
-        )
-
-    async def remeasure_changed_plots(self) -> list[IngestResult]:
+    async def remeasure_changed_plots(self) -> AsyncIterator[IngestResult]:
         """Measure readings again whose plot outline has changed since, whatever
         their age. A reading keeps its old values, and stays marked as being on
         the earlier outline, if clouds cover the new one on that image."""
@@ -163,28 +178,19 @@ class SatelliteIngestService:
             )
             .order_by(SatelliteObservation.acquired_at)
         )
-        results = []
         for reading, plot in (await self.session.execute(stmt)).all():
             source = SatelliteSource(reading.source)
             geojson_geom = mapping(to_shape(plot.boundary))
             try:
                 values = _measure(source, geojson_geom, reading.acquired_at.astimezone(UTC).date())
             except sentinel_hub_client.SatelliteProviderError as e:
-                log.error("satellite.provider_error", plot_id=str(plot.id), error=str(e))
-                results.append(IngestResult(plot.id, source, False, "provider_error"))
+                yield _provider_error(plot, source, e)
                 continue
             if values is None:
-                results.append(IngestResult(plot.id, source, False, "no_usable_image"))
+                yield IngestResult(plot.id, source, False, "no_usable_image")
                 continue
             for name, value in values.items():
                 setattr(reading, name, value)
             # Set even if every value came out the same, or it stays outdated.
             reading.updated_at = func.now()
-            results.append(IngestResult(plot.id, source, True))
-        return results
-
-    async def ingest_all_active_plots(self, *, on_date: date) -> list[IngestResult]:
-        stmt = select(Plot).where(Plot.active.is_(True))
-        result = await self.session.execute(stmt)
-        plots = result.scalars().all()
-        return [await self.ingest_plot(p, on_date=on_date) for p in plots]
+            yield IngestResult(plot.id, source, True)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import os
 import tarfile
-from datetime import date
+from datetime import UTC, date, datetime
 
 os.environ.setdefault("APP_SECRET_KEY", "test-secret-key-must-be-at-least-32-bytes-long")
 os.environ.setdefault(
@@ -171,4 +171,48 @@ def test_image_search_returns_each_day_once_newest_first(
 def test_a_refused_request_is_not_reported_as_no_image(monkeypatch: pytest.MonkeyPatch) -> None:
     _catalog_returns(monkeypatch, RuntimeError("401 invalid client"))
     with pytest.raises(sentinel_hub_client.SatelliteProviderError):
-        sentinel_hub_client.find_sentinel1_days(PLOT, start=DAY, end=DAY)
+        sentinel_hub_client.find_radar_passes(PLOT, start=DAY, end=DAY)
+
+
+def test_slices_of_one_radar_pass_count_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    _catalog_returns(
+        monkeypatch,
+        ["2026-06-27T17:28:58Z", "2026-06-27T17:21:30Z", "2026-06-27T17:21:05Z"],
+    )
+    assert sentinel_hub_client.find_radar_passes(PLOT, start=DAY, end=DAY) == [
+        datetime(2026, 6, 27, 17, 21, 5, tzinfo=UTC),
+        datetime(2026, 6, 27, 17, 28, 58, tzinfo=UTC),
+    ]
+
+
+def test_radar_strength_separates_the_plot_from_its_surroundings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict = {}
+
+    def fake_get_data(self: SentinelHubRequest, **kw: object) -> list:
+        request = self.download_list[0].post_values
+        bounds, output = request["input"], request["output"]
+        west, south, east, north = bounds["bounds"]["bbox"]
+        width, height = output["width"], output["height"]
+        seen.update(data=bounds["data"][0], size=(width, height))
+        x = west + (np.arange(width) + 0.5) * (east - west) / width
+        y = north - (np.arange(height) + 0.5) * (north - south) / height
+        lon, lat = np.meshgrid(x, y)
+        plot = (lon > 12.0) & (lon < 12.01) & (lat > 9.0) & (lat < 9.01)
+        near = (lon > 11.9994) & (lon < 12.0106) & (lat > 8.9994) & (lat < 9.0106)
+        vh = np.where(plot, 0.01, np.where(near, 9.0, 0.1))  # the strip between is ignored
+        return [np.stack([vh, vh * 10, np.ones_like(vh)], axis=-1).astype(np.float32)]
+
+    monkeypatch.setattr(SentinelHubRequest, "get_data", fake_get_data)
+    got = sentinel_hub_client.fetch_radar_strength(
+        PLOT, acquired_at=datetime(2026, 6, 27, 17, 21, 5, tzinfo=UTC)
+    )
+    assert got is not None
+    assert (got.vh_db, got.vv_db) == pytest.approx((-20, -10), abs=0.01)
+    assert (got.around_vh_db, got.around_vv_db) == pytest.approx((-10, 0), abs=0.01)
+    # 1.1 km of plot and 700 m on each side, at 10 m a pixel.
+    assert seen["size"] == pytest.approx((250, 251), abs=3)
+    window = seen["data"]["dataFilter"]["timeRange"]
+    assert window == {"from": "2026-06-27T17:19:05Z", "to": "2026-06-27T17:23:05Z"}
+    assert seen["data"]["processing"] == {"backCoeff": "GAMMA0_ELLIPSOID", "orthorectify": True}

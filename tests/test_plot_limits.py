@@ -98,3 +98,34 @@ async def test_saving_the_same_outline_keeps_readings_current(monkeypatch) -> No
     plot = await _update(monkeypatch, name="North", crop=None, boundary=mapping(OLD))
     assert (plot.name, plot.crop) == ("North", None)
     assert plot.boundary_changed_at is None and plot.area_ha == 2.5
+
+
+@pytest.mark.parametrize(
+    ("section", "whole_is_a_section", "error"),
+    [
+        (box(11.88, 9.541, 11.882, 9.54201), False, None),  # 1 m over the edge is rounding
+        (box(11.88, 9.541, 11.882, 9.543), False, "inside the plot"),
+        (box(11.88, 9.541, 11.882, 9.542), True, "sections of its own"),
+    ],
+)
+async def test_a_section_lies_inside_a_whole_plot(
+    monkeypatch, section, whole_is_a_section: bool, error: str | None
+) -> None:
+    whole = SimpleNamespace(
+        id=uuid4(), boundary=from_shape(OLD, srid=4326),
+        part_of_id=uuid4() if whole_is_a_section else None,
+    )
+
+    async def get(self, *, plot_id, farm_id):
+        assert plot_id == whole.id
+        return whole
+
+    monkeypatch.setattr(PlotService, "get", get)
+    creating = PlotService(FakeSession(1.2)).create_plot(  # type: ignore[arg-type]
+        farm_id=uuid4(), name="North", boundary_geojson=mapping(section), part_of_id=whole.id
+    )
+    if error is None:
+        assert (await creating).part_of_id == whole.id
+    else:
+        with pytest.raises(ValidationError, match=error):
+            await creating

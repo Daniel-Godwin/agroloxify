@@ -26,6 +26,7 @@ from app.domains.plots.schemas import PlotUpdate
 # are 10 m wide, so a smaller plot would have next to no pixels of its own.
 MIN_AREA_HA = 0.05
 MAX_AREA_HA = 1_000.0
+SECTION_SLACK_DEG = 0.00002  # about 2 m
 MAX_EXTENT_DEG = 0.1  # about 11 km, which also stops long thin shapes
 
 
@@ -43,8 +44,12 @@ class PlotService:
         boundary_geojson: dict,
         crop: str | None = None,
         boundary_is_approximate: bool = False,
+        part_of_id: UUID | None = None,
     ) -> Plot:
         area_ha = await self._measure(boundary_geojson)
+        if part_of_id is not None:
+            whole = await self.get(plot_id=part_of_id, farm_id=farm_id)
+            self._validate_section(whole, boundary_geojson)
 
         plot = Plot(
             farm_id=farm_id,
@@ -53,6 +58,7 @@ class PlotService:
             boundary=f"SRID=4326;{shape(boundary_geojson).wkt}",
             area_ha=area_ha,
             boundary_is_approximate=boundary_is_approximate,
+            part_of_id=part_of_id,
         )
         self.session.add(plot)
         await self.session.flush()
@@ -116,6 +122,13 @@ class PlotService:
             raise ValidationError("The corners must be longitudes and latitudes")
         if max(east - west, north - south) > MAX_EXTENT_DEG:
             raise ValidationError("The corners are too far apart to be one plot.")
+
+    def _validate_section(self, whole: Plot, boundary_geojson: dict) -> None:
+        if whole.part_of_id is not None:
+            raise ValidationError("A section can't be divided into sections of its own.")
+        # A little slack, because corners on the edge are rounded when stored.
+        if not to_shape(whole.boundary).buffer(SECTION_SLACK_DEG).covers(shape(boundary_geojson)):
+            raise ValidationError("A section has to lie inside the plot it is part of.")
 
     # ---------- geofence enforcement ----------
 

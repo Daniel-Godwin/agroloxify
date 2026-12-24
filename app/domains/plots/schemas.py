@@ -19,6 +19,7 @@ class PlotCreate(BaseModel):
     planted_at: date | None = None
     boundary: GeoJSONPolygon
     boundary_is_approximate: bool = False
+    part_of_id: UUID | None = None
 
 
 class PlotUpdate(BaseModel):
@@ -33,6 +34,7 @@ class PlotUpdate(BaseModel):
 class PlotOut(BaseModel):
     id: UUID
     farm_id: UUID
+    part_of_id: UUID | None
     name: str
     crop: str | None
     planted_at: date | None

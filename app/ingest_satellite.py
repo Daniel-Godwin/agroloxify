@@ -18,38 +18,38 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 
 from app.core.db import async_session_factory, engine
-from app.domains.satellite.service import SatelliteIngestService
+from app.domains.satellite.models import SatelliteSource
+from app.domains.satellite.service import IngestResult, SatelliteIngestService
 
 DEFAULT_DAYS = 7
 
 
 async def ingest_recent_days(today: date, days: int) -> dict[str, int]:
-    """Ingest each of the last `days` days, oldest first, and count the outcomes."""
+    """Collect the last `days` days of every active plot, and count the outcomes."""
+    counts = {"plots": 0, "readings": 0, "radar": 0, "remeasured": 0, "failed": 0}
     async with async_session_factory() as session:
-        redone = await SatelliteIngestService(session).remeasure_changed_plots()
+        service = SatelliteIngestService(session)
+
+        async def save(results: AsyncIterator[IngestResult], *, remeasuring: bool = False) -> None:
+            async for result in results:
+                if result.written:
+                    # After every image, so that a later failure can't undo it.
+                    await session.commit()
+                    radar = result.source == SatelliteSource.SENTINEL_1
+                    counts["remeasured" if remeasuring else "radar" if radar else "readings"] += 1
+                elif result.reason == "provider_error":
+                    counts["failed"] += 1
+
+        await save(service.remeasure_changed_plots(), remeasuring=True)
+        for plot in await service.active_plots():
+            counts["plots"] += 1
+            await save(service.ingest_plot(plot, start=today - timedelta(days=days - 1), end=today))
         await session.commit()
-    plots = written = 0
-    failed = sum(r.reason == "provider_error" for r in redone)
-    for age in reversed(range(days)):
-        # One transaction per day: the "already stored" check of the next day has
-        # to see these rows, and a later failure must not undo them.
-        async with async_session_factory() as session:
-            results = await SatelliteIngestService(session).ingest_all_active_plots(
-                on_date=today - timedelta(days=age)
-            )
-            await session.commit()
-        plots = len(results)
-        written += sum(r.written for r in results)
-        failed += sum(r.reason == "provider_error" for r in results)
-    return {
-        "plots": plots,
-        "written": written,
-        "remeasured": sum(r.written for r in redone),
-        "failed": failed,
-    }
+    return counts
 
 
 async def _run(days: int) -> dict[str, int]:
@@ -65,7 +65,8 @@ def main() -> int:
                         metavar="1-400", help="how many days back to check")
     counts = asyncio.run(_run(parser.parse_args().days))
     print(
-        f"Active plots: {counts['plots']}. New readings saved: {counts['written']}. "
+        f"Active plots: {counts['plots']}. New readings saved: {counts['readings']}. "
+        f"Radar passes saved: {counts['radar']}. "
         f"Measured again on a changed outline: {counts['remeasured']}. "
         f"Satellite service failures: {counts['failed']}."
     )

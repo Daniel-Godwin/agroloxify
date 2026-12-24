@@ -5,11 +5,11 @@ provider can be swapped (Google Earth Engine, direct Copernicus Open Access
 Hub, Planet Labs) without touching the ingest worker.
 
 Use it in two steps:
-    1. `find_sentinel2_days` / `find_sentinel1_days` -> days the satellite imaged
-       the plot, newest first.
-    2. `fetch_sentinel2_bands` / `fetch_sentinel1_bands` -> pixels for one such day.
+    1. `find_sentinel2_days` -> days the satellite imaged the plot, newest first.
+       `find_radar_passes` -> times of the Sentinel-1 passes, oldest first.
+    2. `fetch_sentinel2_bands` / `fetch_radar_strength` -> one such image.
 
-Asking for one known day at a time is what lets each reading carry the date its
+Asking for one known image at a time is what lets each reading carry the date its
 image was taken. The fetch functions return `None` when that day has no usable
 pixels over the plot. `SatelliteProviderError` means the service could not be
 reached or refused the request, which is not the same as having no image.
@@ -18,11 +18,13 @@ reached or refused the request, which is not the same as having no image.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from math import cos, radians
 
 import numpy as np
 import numpy.typing as npt
 from sentinelhub import (
+    BBox,
     CRS,
     DataCollection,
     Geometry,
@@ -31,6 +33,8 @@ from sentinelhub import (
     SentinelHubRequest,
     SHConfig,
 )
+from shapely import contains_xy
+from shapely.affinity import scale
 from shapely.geometry import shape
 
 from app.core.config import settings
@@ -60,6 +64,16 @@ class RadarBands:
     vh: FloatArray
     vv: FloatArray
     acquired_on: date
+
+
+@dataclass(frozen=True)
+class RadarStrength:
+    """Mean backscatter of one Sentinel-1 pass, in decibels."""
+
+    vh_db: float
+    vv_db: float
+    around_vh_db: float
+    around_vv_db: float
 
 
 class SatelliteProviderError(Exception):
@@ -140,6 +154,15 @@ function evaluatePixel(s) {
 """
 
 
+# Slices of one Sentinel-1 pass are seconds apart. Separate passes are minutes apart.
+_SAME_PASS = timedelta(minutes=2)
+
+# Surroundings of a plot: from 100 m outside its edge to about 700 m around it.
+_AROUND_FROM_M = 100.0
+_AROUND_TO_M = 700.0
+_METRES_PER_DEGREE = 111_320.0
+
+
 def _geojson_to_sh_geometry(geojson_geom: dict) -> Geometry:
     """Convert a GeoJSON polygon dict to a Sentinel Hub Geometry (WGS84)."""
     shapely_geom = shape(geojson_geom)
@@ -182,6 +205,20 @@ def _find_days(
     query: str | None = None,
 ) -> list[date]:
     """UTC days in [start, end] with an image touching the plot, newest first."""
+    timestamps = _search(collection, geojson_geom, start=start, end=end, query=query)
+    # Neighbouring tiles of one pass come back as separate results.
+    return sorted({ts.date() for ts in timestamps}, reverse=True)
+
+
+def _search(
+    collection: DataCollection,
+    geojson_geom: dict,
+    *,
+    start: date,
+    end: date,
+    query: str | None = None,
+) -> list[datetime]:
+    """When each image in [start, end] that touches the plot was taken, in UTC."""
     config = _sh_config()
     try:
         found = SentinelHubCatalog(config=config).search(
@@ -191,11 +228,9 @@ def _find_days(
             filter=query,
             fields={"include": ["properties.datetime"], "exclude": []},
         )
-        timestamps = found.get_timestamps()
+        return [ts.astimezone(UTC) for ts in found.get_timestamps()]
     except Exception as e:
         raise SatelliteProviderError(f"Image search failed: {e}") from e
-    # Neighbouring tiles of one pass come back as separate results.
-    return sorted({ts.date() for ts in timestamps}, reverse=True)
 
 
 def find_sentinel2_days(
@@ -212,9 +247,15 @@ def find_sentinel2_days(
     )
 
 
-def find_sentinel1_days(geojson_geom: dict, *, start: date, end: date) -> list[date]:
-    """Days with a Sentinel-1 radar image."""
-    return _find_days(DataCollection.SENTINEL1_IW, geojson_geom, start=start, end=end)
+def find_radar_passes(geojson_geom: dict, *, start: date, end: date) -> list[datetime]:
+    """Times (UTC) of the Sentinel-1 passes over the plot, oldest first."""
+    timestamps = _search(DataCollection.SENTINEL1_IW, geojson_geom, start=start, end=end)
+    passes: list[datetime] = []
+    for ts in sorted(timestamps):
+        # One pass arrives in slices, a few seconds apart.
+        if not passes or ts - passes[-1] > _SAME_PASS:
+            passes.append(ts)
+    return passes
 
 
 def fetch_sentinel2_bands(
@@ -292,7 +333,8 @@ def fetch_sentinel2_bands(
 
 
 def fetch_sentinel1_bands(geojson_geom: dict, *, on_day: date) -> RadarBands | None:
-    """Radar fallback: the Sentinel-1 image taken on `on_day`."""
+    """The Sentinel-1 image taken on `on_day`. Only used to measure older radar
+    index readings again; new passes are stored with `fetch_radar_strength`."""
     sh_geom = _geojson_to_sh_geometry(geojson_geom)
     width, height = _pixel_resolution_for(geojson_geom)
     config = _sh_config()
@@ -330,3 +372,63 @@ def fetch_sentinel1_bands(geojson_geom: dict, *, on_day: date) -> RadarBands | N
     vh = bands_stack[..., 0]
     vv = bands_stack[..., 1]
     return RadarBands(vh=vh, vv=vv, acquired_on=on_day)
+
+
+def fetch_radar_strength(geojson_geom: dict, *, acquired_at: datetime) -> RadarStrength | None:
+    """Mean strength of one Sentinel-1 pass over the plot and the land around it.
+
+    Returns None unless the pass covers the whole plot and most of that land.
+    """
+    config = _sh_config()
+    # Metres, near enough: shrink longitudes so that both axes have one scale.
+    outline = shape(geojson_geom)
+    squeeze = cos(radians(outline.centroid.y))
+    plot = scale(outline, xfact=squeeze, yfact=1.0, origin=(0, 0))
+    metre = 1 / _METRES_PER_DEGREE
+    west, south, east, north = plot.buffer(_AROUND_TO_M * metre).bounds
+    width = min(round((east - west) / (10 * metre)), 2500)
+    height = min(round((north - south) / (10 * metre)), 2500)
+
+    req = SentinelHubRequest(
+        evalscript=_S1_EVALSCRIPT,
+        input_data=[
+            SentinelHubRequest.input_data(
+                data_collection=_collection(DataCollection.SENTINEL1_IW, config),
+                time_interval=(acquired_at - _SAME_PASS, acquired_at + _SAME_PASS),
+                mosaicking_order="mostRecent",
+                other_args={
+                    "processing": {"backCoeff": "GAMMA0_ELLIPSOID", "orthorectify": True}
+                },
+            )
+        ],
+        responses=[SentinelHubRequest.output_response("default", MimeType.TIFF)],
+        bbox=BBox((west / squeeze, south, east / squeeze, north), CRS.WGS84),
+        size=(width, height),
+        config=config,
+    )
+    try:
+        outputs = req.get_data()
+    except Exception as e:
+        raise SatelliteProviderError(f"Sentinel-1 download failed: {e}") from e
+    if not outputs:
+        return None
+
+    stack = outputs[0]
+    xs = west + (np.arange(width) + 0.5) * (east - west) / width
+    ys = north - (np.arange(height) + 0.5) * (north - south) / height
+    x, y = np.meshgrid(xs, ys)
+    inside = contains_xy(plot, x, y)
+    around = ~contains_xy(plot.buffer(_AROUND_FROM_M * metre), x, y)
+    valid = (stack[..., 2] == 1) & (stack[..., 0] > 0) & (stack[..., 1] > 0)
+    if not inside.any() or valid[inside].mean() < 0.95 or valid[around].mean() < 0.5:
+        return None
+
+    def decibels(band: int, where: npt.NDArray[np.bool_]) -> float:
+        return float(10 * np.log10(stack[..., band][where & valid].mean()))
+
+    return RadarStrength(
+        vh_db=decibels(0, inside),
+        vv_db=decibels(1, inside),
+        around_vh_db=decibels(0, around),
+        around_vv_db=decibels(1, around),
+    )
