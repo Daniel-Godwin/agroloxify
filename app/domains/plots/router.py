@@ -4,7 +4,7 @@ from fastapi import APIRouter, status
 
 from app.core.db import SessionDep
 from app.core.tenancy import CurrentUserDep
-from app.domains.plots.schemas import PlotCreate, PlotOut, PlotUpdate
+from app.domains.plots.schemas import PlotCreate, PlotOut, PlotUpdate, SplitRequest
 from app.domains.plots.service import PlotService
 
 router = APIRouter(prefix="/plots", tags=["plots"])
@@ -50,4 +50,30 @@ async def update_plot(
     user.require_role("owner", "manager")
     svc = PlotService(session)
     plot = await svc.update(plot_id=plot_id, farm_id=user.require_farm(), payload=payload)
+    return PlotOut.model_validate(plot)
+
+
+@router.post(
+    "/{plot_id}/sections", response_model=list[PlotOut], status_code=status.HTTP_201_CREATED
+)
+async def split_plot(
+    plot_id: UUID, payload: SplitRequest, session: SessionDep, user: CurrentUserDep
+) -> list[PlotOut]:
+    """Divide a plot into sections. The plot keeps its own readings."""
+    user.require_role("owner", "manager")
+    sections = await PlotService(session).split(
+        plot_id=plot_id, farm_id=user.require_farm(), sections=payload.sections
+    )
+    return [PlotOut.model_validate(s) for s in sections]
+
+
+@router.delete("/{plot_id}/sections", response_model=PlotOut)
+async def remove_sections(
+    plot_id: UUID, session: SessionDep, user: CurrentUserDep
+) -> PlotOut:
+    """Delete a plot's sections with their readings, and return the plot."""
+    user.require_role("owner", "manager")
+    plot = await PlotService(session).remove_sections(
+        plot_id=plot_id, farm_id=user.require_farm()
+    )
     return PlotOut.model_validate(plot)

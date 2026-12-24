@@ -53,7 +53,14 @@ export function PlotCard({ whole, sections, canEdit }: Props) {
         </CardDescription>
         {canEdit && (
           <CardAction>
-            <EditButton plot={plot} />
+            <div className="flex gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/dashboard/plots/${plot.id}/split`}>
+                  {sections.length > 0 ? "Sections" : "Split this plot"}
+                </Link>
+              </Button>
+              <EditButton plot={plot} />
+            </div>
           </CardAction>
         )}
       </CardHeader>
@@ -155,8 +162,8 @@ function Greenness({
   if (!latest) {
     return (
       <p className="text-sm text-slate-600">
-        No satellite readings yet. They appear after the first cloud-free image of
-        this plot.
+        No satellite readings yet. They are collected every night, and the first
+        night also brings in the past year.
       </p>
     );
   }

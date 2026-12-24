@@ -31,6 +31,10 @@ class Plot(UUIDPkMixin, TenantScopedMixin, TimestampMixin, Base):
     part_of_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("plots.id", ondelete="CASCADE"), index=True
     )
+    # False until the satellite job has gone back over the past year once.
+    history_collected: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # Polygon geometry, WGS84

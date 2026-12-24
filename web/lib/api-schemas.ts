@@ -98,6 +98,13 @@ export const PlotInput = z.object({
 });
 export type PlotInput = z.infer<typeof PlotInput>;
 
+// The sections a plot is divided into. The backend checks that they fill it.
+export const SplitInput = z.object({
+  sections: z
+    .array(PlotInput.pick({ name: true, boundary: true }))
+    .min(2, "Divide the plot into two sections."),
+});
+
 // --- Satellite readings ---
 
 export const ObservationOut = z.object({

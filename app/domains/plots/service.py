@@ -13,19 +13,22 @@ from geoalchemy2.functions import ST_Area, ST_DWithin, ST_GeomFromGeoJSON
 from geoalchemy2.shape import to_shape
 from geoalchemy2.types import Geography
 from shapely.geometry import Polygon, shape
-from sqlalchemy import cast, func, select
+from shapely.ops import unary_union
+from sqlalchemy import cast, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import GeofenceViolation, NotFoundError, ValidationError
 from app.domains.plots.models import Plot
-from app.domains.plots.schemas import PlotUpdate
+from app.domains.plots.schemas import PlotUpdate, SectionIn
 
 
 # Limits on what the nightly satellite job is asked to fetch. Sentinel-2 pixels
 # are 10 m wide, so a smaller plot would have next to no pixels of its own.
 MIN_AREA_HA = 0.05
 MAX_AREA_HA = 1_000.0
+# Sections may miss or share this much of the plot, for rounded corners.
+SPLIT_TOLERANCE = 0.01
 SECTION_SLACK_DEG = 0.00002  # about 2 m
 MAX_EXTENT_DEG = 0.1  # about 11 km, which also stops long thin shapes
 
@@ -84,6 +87,46 @@ class PlotService:
                 plot.boundary_changed_at = func.now()
         await self.session.flush()
         return plot
+
+    async def split(
+        self, *, plot_id: UUID, farm_id: UUID, sections: list[SectionIn]
+    ) -> list[Plot]:
+        """Divide a plot into sections that fill it without overlapping."""
+        # Locked, so that pressing the button twice can't divide it twice.
+        whole = await self.get(plot_id=plot_id, farm_id=farm_id, lock=True)
+        existing = select(Plot.id).where(Plot.part_of_id == plot_id).limit(1)
+        if (await self.session.execute(existing)).first() is not None:
+            raise ValidationError("This plot is already divided into sections.")
+
+        saved = [
+            await self.create_plot(
+                farm_id=farm_id,
+                name=section.name,
+                boundary_geojson=section.boundary.model_dump(),
+                crop=whole.crop,
+                boundary_is_approximate=whole.boundary_is_approximate,
+                part_of_id=whole.id,
+            )
+            for section in sections
+        ]
+
+        outline = to_shape(whole.boundary)
+        shapes = [shape(section.boundary.model_dump()) for section in sections]
+        covered = unary_union(shapes).area
+        tolerance = SPLIT_TOLERANCE * outline.area
+        if sum(s.area for s in shapes) - covered > tolerance:
+            raise ValidationError("The sections overlap.")
+        if outline.area - covered > tolerance:
+            raise ValidationError("The sections have to fill the whole plot.")
+        return saved
+
+    async def remove_sections(self, *, plot_id: UUID, farm_id: UUID) -> Plot:
+        """Delete a plot's sections and, through the database, their readings."""
+        whole = await self.get(plot_id=plot_id, farm_id=farm_id)
+        await self.session.execute(
+            delete(Plot).where(Plot.part_of_id == plot_id, Plot.farm_id == farm_id)
+        )
+        return whole
 
     async def _measure(self, boundary_geojson: dict) -> float:
         """Check an outline and return its area in hectares."""
@@ -169,13 +212,16 @@ class PlotService:
 
     # ---------- retrieval ----------
 
-    async def get(self, *, plot_id: UUID, farm_id: UUID) -> Plot:
+    async def get(self, *, plot_id: UUID, farm_id: UUID, lock: bool = False) -> Plot:
         stmt = select(Plot).where(Plot.id == plot_id, Plot.farm_id == farm_id)
+        if lock:
+            stmt = stmt.with_for_update()
         plot = (await self.session.execute(stmt)).scalar_one_or_none()
         if plot is None:
             raise NotFoundError("Plot not found")
         return plot
 
     async def list_for_farm(self, *, farm_id: UUID) -> list[Plot]:
-        stmt = select(Plot).where(Plot.farm_id == farm_id).order_by(Plot.created_at)
+        # Sections are saved in one go, so they share a creation time.
+        stmt = select(Plot).where(Plot.farm_id == farm_id).order_by(Plot.created_at, Plot.name)
         return list((await self.session.execute(stmt)).scalars().all())

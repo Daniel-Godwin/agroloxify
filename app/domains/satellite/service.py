@@ -79,7 +79,13 @@ class SatelliteIngestService:
         self.session = session
 
     async def active_plots(self) -> list[Plot]:
-        stmt = select(Plot).where(Plot.active.is_(True)).order_by(Plot.created_at)
+        # New plots last: collecting their history takes minutes, and must not keep
+        # the others waiting if the run is cut short.
+        stmt = (
+            select(Plot)
+            .where(Plot.active.is_(True))
+            .order_by(Plot.history_collected.desc(), Plot.created_at)
+        )
         return list((await self.session.execute(stmt)).scalars().all())
 
     async def ingest_plot(

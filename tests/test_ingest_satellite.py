@@ -22,7 +22,15 @@ from app import ingest_satellite as job
 
 
 @pytest.fixture
-def events(monkeypatch) -> list:
+def plots() -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(name="old", history_collected=True),
+        SimpleNamespace(name="new", history_collected=False),
+    ]
+
+
+@pytest.fixture
+def events(monkeypatch, plots) -> list:
     """Replace the database and service; record ingests and commits in order."""
     seen: list = []
 
@@ -47,13 +55,14 @@ def events(monkeypatch) -> list:
             seen.append("remeasured")
             yield result("S2", True)
 
-        async def active_plots(self) -> list[str]:
-            return ["north", "south"]
+        async def active_plots(self) -> list[SimpleNamespace]:
+            return plots
 
-        async def ingest_plot(self, plot: str, *, start: date, end: date):
-            seen.append((plot, start, end))
+        async def ingest_plot(self, plot: SimpleNamespace, *, start: date, end: date):
+            seen.append((plot.name, start, end))
             yield result("S2", False, "no_usable_image")
-            yield result("S2", False, "provider_error")
+            if plot.name == "old":
+                yield result("S2", False, "provider_error")
             seen.append("saved")
             yield result("S1", True)
 
@@ -64,14 +73,21 @@ def events(monkeypatch) -> list:
 
 async def test_each_image_is_committed_before_the_next(events) -> None:
     counts = await job.ingest_recent_days(date(2026, 12, 25), days=3)
-    window = (date(2026, 12, 23), date(2026, 12, 25))
+    today = date(2026, 12, 25)
     assert events == [
         "remeasured", "commit",
-        ("north", *window), "saved", "commit",
-        ("south", *window), "saved", "commit",
+        ("old", date(2026, 12, 23), today), "saved", "commit",
+        ("new", date(2025, 11, 21), today), "saved", "commit",
+        "commit",  # the new plot's history is complete
         "commit",
     ]
-    assert counts == {"plots": 2, "readings": 0, "radar": 2, "remeasured": 1, "failed": 2}
+    assert counts == {"plots": 2, "readings": 0, "radar": 2, "remeasured": 1, "failed": 1}
+
+
+async def test_a_new_plot_gets_its_history_again_until_nothing_failed(events, plots) -> None:
+    plots[0].history_collected = False  # its readings fail in this test
+    await job.ingest_recent_days(date(2026, 12, 25), days=3)
+    assert [p.history_collected for p in plots] == [False, True]
 
 
 @pytest.mark.parametrize(("failed", "exit_code"), [(0, 0), (1, 1)])

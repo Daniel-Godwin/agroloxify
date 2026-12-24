@@ -127,8 +127,8 @@ export default async function DashboardPage() {
                 <CardHeader>
                   <CardTitle>Add your first plot</CardTitle>
                   <CardDescription>
-                    Mark your land on a map. Satellite readings start after the
-                    next cloud-free image.
+                    Mark your land on a map. Satellite readings are added
+                    overnight, with the past year included.
                   </CardDescription>
                 </CardHeader>
                 <CardFooter>
