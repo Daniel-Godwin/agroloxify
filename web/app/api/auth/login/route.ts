@@ -45,7 +45,7 @@ export async function POST(request: Request) {
       );
     }
     return NextResponse.json(
-      { code: "internal_error", message: "Login failed." },
+      { code: "internal_error", message: "Could not sign you in. Try again in a minute." },
       { status: 500 },
     );
   }

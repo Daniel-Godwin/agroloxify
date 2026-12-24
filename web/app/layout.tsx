@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Anek_Latin, Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -12,9 +12,16 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Headings on the public and account pages.
+const anekLatin = Anek_Latin({
+  variable: "--font-anek-latin",
+  subsets: ["latin"],
+});
+
 export const metadata: Metadata = {
   title: "Agroloxify",
-  description: "See how your farm is doing, from satellite.",
+  description:
+    "Agroloxify reads satellite images of your field and shows you how green the crop is and how that is changing, wherever you live.",
 };
 
 export default function RootLayout({
@@ -25,7 +32,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${anekLatin.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
