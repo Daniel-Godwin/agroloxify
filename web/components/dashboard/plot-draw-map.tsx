@@ -13,13 +13,19 @@ const NIGERIA: [number, number, number, number] = [2.6, 4.2, 14.7, 13.9];
 
 interface Props {
   corners: Corner[];
-  onAdd: (corner: Corner) => void;
+  /** Leave out if tapping the map should do nothing. */
+  onAdd?: (corner: Corner) => void;
   onMove: (index: number, corner: Corner) => void;
   /** Where to look first if no corners are marked yet; else all of Nigeria. */
   start: Corner | null;
   /** Set to a new array to move the map there. */
   target: Corner | null;
+  /** Outlines to show underneath, such as the plot that is being divided. */
+  areas?: Corner[][];
+  label?: string;
 }
+
+const NO_AREAS: Corner[][] = [];
 
 function outline(corners: Corner[]) {
   const closed = corners.length > 2 ? [...corners, corners[0]] : corners;
@@ -33,7 +39,15 @@ function outline(corners: Corner[]) {
   };
 }
 
-export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
+export function PlotDrawMap({
+  corners,
+  onAdd,
+  onMove,
+  start,
+  target,
+  areas = NO_AREAS,
+  label = "Map for marking the corners of your plot",
+}: Props) {
   const container = useRef<HTMLDivElement>(null);
   const markers = useRef<Marker[]>([]);
   const latest = useRef({ onAdd, onMove, start, corners });
@@ -77,7 +91,7 @@ export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
         created.addControl(new lib.NavigationControl({ showCompass: false }));
         created.addControl(new lib.ScaleControl(), "top-left");
         created.on("click", (event) =>
-          latest.current.onAdd([event.lngLat.lng, event.lngLat.lat]),
+          latest.current.onAdd?.([event.lngLat.lng, event.lngLat.lat]),
         );
         created.on("error", (event) => console.warn("Map error", event.error));
         setReady({ map: created, lib });
@@ -125,12 +139,30 @@ export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
       markers.current[index] = marker;
     });
 
+    const areasData = {
+      type: "FeatureCollection" as const,
+      features: areas.map(outline),
+    };
     const draw = () => {
+      map.getSource<GeoJSONSource>("areas")?.setData(areasData);
       const source = map.getSource<GeoJSONSource>("plot");
       if (source) {
         source.setData(outline(corners));
         return;
       }
+      map.addSource("areas", { type: "geojson", data: areasData });
+      map.addLayer({
+        id: "areas-fill",
+        type: "fill",
+        source: "areas",
+        paint: { "fill-color": "#008a17", "fill-opacity": 0.15 },
+      });
+      map.addLayer({
+        id: "areas-outline",
+        type: "line",
+        source: "areas",
+        paint: { "line-color": "#008a17", "line-width": 2.5 },
+      });
       map.addSource("plot", { type: "geojson", data: outline(corners) });
       map.addLayer({
         id: "plot-fill",
@@ -154,7 +186,7 @@ export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
     return () => {
       map.off("style.load", draw);
     };
-  }, [ready, corners]);
+  }, [ready, corners, areas]);
 
   if (failed) {
     return (
@@ -168,7 +200,7 @@ export function PlotDrawMap({ corners, onAdd, onMove, start, target }: Props) {
     <div
       ref={container}
       role="region"
-      aria-label="Map for marking the corners of your plot"
+      aria-label={label}
       className="h-[55vh] min-h-80 overflow-hidden rounded-md border"
     />
   );

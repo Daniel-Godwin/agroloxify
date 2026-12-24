@@ -31,6 +31,17 @@ class PlotUpdate(BaseModel):
     boundary_is_approximate: bool | None = None
 
 
+class SectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    boundary: GeoJSONPolygon
+
+
+class SplitRequest(BaseModel):
+    """The sections a plot is divided into. Together they have to fill it."""
+
+    sections: list[SectionIn] = Field(min_length=2, max_length=10)
+
+
 class PlotOut(BaseModel):
     id: UUID
     farm_id: UUID

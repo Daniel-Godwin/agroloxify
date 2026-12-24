@@ -7,6 +7,7 @@ always-on worker or Redis is needed. It covers the last few days rather than
 only today, so a night that was missed, or an image that was published late, is
 picked up by the next run. Images that are already stored are skipped, except
 where a plot's outline has changed: all its readings are then measured again.
+A plot that is new gets its past year too, once.
 
 Exits with an error if the satellite service failed for any plot, so the run
 shows as failed. The repository is public and so are its run logs: print counts
@@ -26,6 +27,8 @@ from app.domains.satellite.models import SatelliteSource
 from app.domains.satellite.service import IngestResult, SatelliteIngestService
 
 DEFAULT_DAYS = 7
+# A new plot starts with its past year, so that its owner sees a season at once.
+HISTORY_DAYS = 400
 
 
 async def ingest_recent_days(today: date, days: int) -> dict[str, int]:
@@ -47,7 +50,14 @@ async def ingest_recent_days(today: date, days: int) -> dict[str, int]:
         await save(service.remeasure_changed_plots(), remeasuring=True)
         for plot in await service.active_plots():
             counts["plots"] += 1
-            await save(service.ingest_plot(plot, start=today - timedelta(days=days - 1), end=today))
+            window = days if plot.history_collected else max(days, HISTORY_DAYS)
+            failed_before = counts["failed"]
+            await save(
+                service.ingest_plot(plot, start=today - timedelta(days=window - 1), end=today)
+            )
+            if counts["failed"] == failed_before:  # else try the rest again next time
+                plot.history_collected = True
+                await session.commit()
         await session.commit()
     return counts
 
