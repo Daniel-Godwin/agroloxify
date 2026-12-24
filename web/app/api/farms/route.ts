@@ -5,10 +5,10 @@ import { NextResponse } from "next/server";
 
 import { FarmOut } from "@/lib/api-schemas";
 import { BackendCallError, callBackend } from "@/lib/backend-client";
-import { getAccessToken } from "@/lib/session";
+import { getOrRefreshAccessToken } from "@/lib/session";
 
 export async function POST(request: Request) {
-  const token = await getAccessToken();
+  const token = await getOrRefreshAccessToken();
   if (!token) {
     return NextResponse.json(
       { code: "authentication_error", message: "Not signed in." },

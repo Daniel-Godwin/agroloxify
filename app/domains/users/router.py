@@ -9,10 +9,12 @@ Routers are thin. All logic is in UserService.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 
+from app.core import rate_limit
 from app.core.db import SessionDep
 from app.core.tenancy import CurrentUserDep
 from app.domains.users.models import UserRole
@@ -36,16 +38,32 @@ auth_router = APIRouter(prefix="/auth", tags=["auth"])
 @auth_router.post(
     "/register", response_model=UserOut, status_code=status.HTTP_201_CREATED
 )
-async def register_owner(payload: OwnerRegister, session: SessionDep) -> UserOut:
+async def register_owner(
+    payload: OwnerRegister, request: Request, session: SessionDep
+) -> UserOut:
+    await rate_limit.hit_address(
+        "register", request, limit=5, window=timedelta(hours=1)
+    )
     svc = UserService(session)
     user = await svc.register_owner(payload)
     return UserOut.model_validate(user)
 
 
 @auth_router.post("/login", response_model=TokenPair)
-async def login(payload: LoginRequest, session: SessionDep) -> TokenPair:
+async def login(
+    payload: LoginRequest, request: Request, session: SessionDep
+) -> TokenPair:
+    # Per address against trying many accounts, per account against guessing one
+    # password from many addresses. Ten wrong tries only pause the account.
+    window = timedelta(minutes=15)
+    account = payload.identifier.strip().lower()
+    await rate_limit.hit_address("login", request, limit=30, window=window)
+    await rate_limit.hit("login-account", account, limit=10, window=window)
+
     svc = UserService(session)
-    return await svc.login(identifier=payload.identifier, password=payload.password)
+    tokens = await svc.login(identifier=payload.identifier, password=payload.password)
+    await rate_limit.clear("login-account", account)
+    return tokens
 
 
 @auth_router.post("/refresh", response_model=AccessTokenOnly)
@@ -62,7 +80,9 @@ async def reissue(session: SessionDep, user: CurrentUserDep) -> AccessTokenOnly:
     effect without requiring the client to re-login.
     """
     svc = UserService(session)
-    return await svc.reissue_access_token(user_id=user.id)
+    return await svc.reissue_access_token(
+        user_id=user.id, token_version=user.token_version
+    )
 
 
 # ---------- /users ----------

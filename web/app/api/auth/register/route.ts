@@ -1,11 +1,11 @@
 // Server-side sign-up. Creates the owner account on the backend, then signs
-// the new owner in by setting the same httpOnly cookie as the login route.
+// the new owner in by setting the same httpOnly cookies as the login route.
 
 import { NextResponse } from "next/server";
 
 import { LoginResponse, SignUpRequest } from "@/lib/api-schemas";
 import { BackendCallError, callBackend } from "@/lib/backend-client";
-import { setAccessTokenCookie } from "@/lib/session";
+import { startSession } from "@/lib/session";
 
 export async function POST(request: Request) {
   const parsed = SignUpRequest.safeParse(
@@ -23,6 +23,7 @@ export async function POST(request: Request) {
     await callBackend<unknown>("/api/v1/auth/register", {
       method: "POST",
       body: { full_name, email, password },
+      visitor: request,
     });
   } catch (error) {
     if (error instanceof BackendCallError) {
@@ -49,9 +50,10 @@ export async function POST(request: Request) {
       await callBackend<unknown>("/api/v1/auth/login", {
         method: "POST",
         body: { identifier: email, password },
+        visitor: request,
       }),
     );
-    await setAccessTokenCookie(tokens.access_token);
+    await startSession(tokens);
     return NextResponse.json({ signed_in: true }, { status: 201 });
   } catch {
     return NextResponse.json({ signed_in: false }, { status: 201 });

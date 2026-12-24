@@ -26,7 +26,7 @@ import {
   UserOut,
 } from "@/lib/api-schemas";
 import { BackendCallError, callBackend } from "@/lib/backend-client";
-import { getAccessToken } from "@/lib/session";
+import { getAccessToken, signInPath } from "@/lib/session";
 
 async function loadPossibleCuts(plotId: string, token: string) {
   try {
@@ -69,7 +69,7 @@ async function loadPlots(token: string): Promise<PlotWithReadings[]> {
 export default async function DashboardPage() {
   const token = await getAccessToken();
   if (!token) {
-    redirect("/login");
+    redirect(await signInPath("/dashboard"));
   }
 
   // Load the current user.
@@ -79,7 +79,7 @@ export default async function DashboardPage() {
     user = UserOut.parse(raw);
   } catch (error) {
     if (error instanceof BackendCallError && error.status === 401) {
-      redirect("/login");
+      redirect(await signInPath("/dashboard"));
     }
     throw error;
   }

@@ -21,6 +21,8 @@ interface CallOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
+  /** Passes on this visitor's address, for the backend's rate limits. */
+  visitor?: Request;
 }
 
 export async function callBackend<T>(
@@ -34,6 +36,15 @@ export async function callBackend<T>(
   };
   if (options.token) {
     headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  if (options.visitor && config.webProxySecret) {
+    // Vercel sets this header itself, so a visitor cannot fake it.
+    const address = options.visitor.headers.get("x-real-ip");
+    if (address) {
+      headers["X-Visitor-IP"] = address;
+      headers["X-Web-Proxy-Secret"] = config.webProxySecret;
+    }
   }
 
   const response = await fetch(url, {

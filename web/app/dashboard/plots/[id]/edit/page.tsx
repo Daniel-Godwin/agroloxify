@@ -9,7 +9,10 @@ export default async function EditPlotPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const plot = (await loadPlotsToManage()).find((p) => p.id === id);
+  const plots = await loadPlotsToManage(
+    `/dashboard/plots/${encodeURIComponent(id)}/edit`,
+  );
+  const plot = plots.find((p) => p.id === id);
   if (!plot) notFound();
 
   return (

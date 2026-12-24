@@ -42,6 +42,15 @@ class AuthorizationError(AppError):
     code = "authorization_error"
 
 
+class RateLimitedError(AppError):
+    status_code = 429
+    code = "rate_limited"
+
+    def __init__(self, message: str, *, retry_after: int) -> None:
+        super().__init__(message, details={"retry_after": retry_after})
+        self.retry_after = retry_after
+
+
 class GeofenceViolation(ValidationError):
     """The submitted GPS point falls outside the plot polygon (plus buffer)."""
 

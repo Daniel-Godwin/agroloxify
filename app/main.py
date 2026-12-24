@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.core.config import settings
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, RateLimitedError
 from app.core.logging import configure_logging, log
 from app.domains.farms.router import router as farms_router
 from app.domains.media.router import router as media_router
@@ -49,6 +49,11 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
         content={"code": exc.code, "message": exc.message, "details": exc.details},
+        headers=(
+            {"Retry-After": str(exc.retry_after)}
+            if isinstance(exc, RateLimitedError)
+            else None
+        ),
     )
 
 
