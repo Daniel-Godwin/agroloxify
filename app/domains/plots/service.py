@@ -20,6 +20,13 @@ from app.core.exceptions import GeofenceViolation, NotFoundError, ValidationErro
 from app.domains.plots.models import Plot
 
 
+# Limits on what the nightly satellite job is asked to fetch. Sentinel-2 pixels
+# are 10 m wide, so a smaller plot would have next to no pixels of its own.
+MIN_AREA_HA = 0.05
+MAX_AREA_HA = 1_000.0
+MAX_EXTENT_DEG = 0.1  # about 11 km, which also stops long thin shapes
+
+
 class PlotService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -45,8 +52,13 @@ class PlotService:
         )
         area_result = await self.session.execute(select(area_ha_expr))
         area_ha = float(area_result.scalar_one())
-        if area_ha <= 0.0:
-            raise ValidationError("Polygon has zero area")
+        if area_ha < MIN_AREA_HA:
+            raise ValidationError(
+                f"This plot is too small for satellite readings. It needs at least "
+                f"{MIN_AREA_HA} hectares."
+            )
+        if area_ha > MAX_AREA_HA:
+            raise ValidationError(f"A plot can be at most {MAX_AREA_HA:,.0f} hectares.")
 
         plot = Plot(
             farm_id=farm_id,
@@ -71,6 +83,11 @@ class PlotService:
             raise ValidationError("Polygon self-intersects or is otherwise invalid")
         if poly.is_empty:
             raise ValidationError("Polygon is empty")
+        west, south, east, north = poly.bounds
+        if west < -180 or east > 180 or south < -90 or north > 90:
+            raise ValidationError("The corners must be longitudes and latitudes")
+        if max(east - west, north - south) > MAX_EXTENT_DEG:
+            raise ValidationError("The corners are too far apart to be one plot.")
 
     # ---------- geofence enforcement ----------
 

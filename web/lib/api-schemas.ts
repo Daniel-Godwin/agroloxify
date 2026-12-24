@@ -83,6 +83,18 @@ export const PlotOut = z.object({
 });
 export type PlotOut = z.infer<typeof PlotOut>;
 
+export const PlotCreate = z.object({
+  name: z
+    .string("Give the plot a name.")
+    .trim()
+    .min(1, "Give the plot a name.")
+    .max(120, "That plot name is too long."),
+  crop: z.string().trim().max(80, "That crop name is too long.").nullable(),
+  boundary: PlotOut.shape.boundary,
+  boundary_is_approximate: z.boolean(),
+});
+export type PlotCreate = z.infer<typeof PlotCreate>;
+
 // --- Satellite readings ---
 
 export const ObservationOut = z.object({

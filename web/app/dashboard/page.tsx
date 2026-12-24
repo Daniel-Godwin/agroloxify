@@ -2,6 +2,7 @@
 // then renders the dashboard shell. If the user has no farm yet, we show
 // a "Create farm" affordance instead of the farm details view.
 
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
@@ -9,6 +10,14 @@ import { CreateFarmCard } from "@/components/dashboard/create-farm-card";
 import { FarmSummaryCard } from "@/components/dashboard/farm-summary-card";
 import { LogoutButton } from "@/components/dashboard/logout-button";
 import { PlotCard } from "@/components/dashboard/plot-card";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { FarmOut, ObservationOut, PlotOut, UserOut } from "@/lib/api-schemas";
 import { BackendCallError, callBackend } from "@/lib/backend-client";
 import { getAccessToken } from "@/lib/session";
@@ -68,6 +77,7 @@ export default async function DashboardPage() {
   }
 
   const plots = farm ? await loadPlots(token) : [];
+  const canAddPlots = user.role !== "worker";
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -86,6 +96,29 @@ export default async function DashboardPage() {
       <main className="mx-auto max-w-5xl space-y-6 px-6 py-8">
         {farm ? (
           <>
+            {canAddPlots && plots.length === 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Add your first plot</CardTitle>
+                  <CardDescription>
+                    Mark your land on a map. Satellite readings start after the
+                    next cloud-free image.
+                  </CardDescription>
+                </CardHeader>
+                <CardFooter>
+                  <Button asChild>
+                    <Link href="/dashboard/plots/new">Add a plot</Link>
+                  </Button>
+                </CardFooter>
+              </Card>
+            )}
+            {canAddPlots && plots.length > 0 && (
+              <div className="flex justify-end">
+                <Button asChild variant="outline">
+                  <Link href="/dashboard/plots/new">Add a plot</Link>
+                </Button>
+              </div>
+            )}
             {plots.map(({ plot, observations }) => (
               <PlotCard key={plot.id} plot={plot} observations={observations} />
             ))}

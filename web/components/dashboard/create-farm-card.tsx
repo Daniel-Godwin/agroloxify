@@ -62,8 +62,8 @@ export function CreateFarmCard() {
       <CardHeader>
         <CardTitle>Create your farm</CardTitle>
         <CardDescription>
-          Set up the farm you want to monitor. You can add plots and workers
-          once this is created.
+          Set up the farm you want to monitor. You add your plot on a map
+          in the next step.
         </CardDescription>
       </CardHeader>
 

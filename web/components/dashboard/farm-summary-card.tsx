@@ -36,7 +36,7 @@ export function FarmSummaryCard({ farm, hasPlots }: Props) {
         <p className="mt-6 text-sm text-slate-500">
           {hasPlots
             ? "Activity and expenses will appear here as you add them."
-            : "Plots, activity, expenses, and satellite observations will appear here as you add them."}
+            : "Activity and expenses will appear here once you have a plot."}
         </p>
       </CardContent>
     </Card>
