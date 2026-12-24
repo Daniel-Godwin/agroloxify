@@ -201,7 +201,8 @@ def test_radar_strength_separates_the_plot_from_its_surroundings(
         lon, lat = np.meshgrid(x, y)
         plot = (lon > 12.0) & (lon < 12.01) & (lat > 9.0) & (lat < 9.01)
         near = (lon > 11.9994) & (lon < 12.0106) & (lat > 8.9994) & (lat < 9.0106)
-        vh = np.where(plot, 0.01, np.where(near, 9.0, 0.1))  # the strip between is ignored
+        vh = np.where(plot, 0.02, np.where(near, 9.0, 0.1))  # the strip between is ignored
+        vh = np.where(plot & (lon > 12.005), 0, vh)  # returns too weak to tell from noise
         return [np.stack([vh, vh * 10, np.ones_like(vh)], axis=-1).astype(np.float32)]
 
     monkeypatch.setattr(SentinelHubRequest, "get_data", fake_get_data)
@@ -209,7 +210,7 @@ def test_radar_strength_separates_the_plot_from_its_surroundings(
         PLOT, acquired_at=datetime(2026, 6, 27, 17, 21, 5, tzinfo=UTC)
     )
     assert got is not None
-    assert (got.vh_db, got.vv_db) == pytest.approx((-20, -10), abs=0.01)
+    assert (got.vh_db, got.vv_db) == pytest.approx((-20, -10), abs=0.05)
     assert (got.around_vh_db, got.around_vv_db) == pytest.approx((-10, 0), abs=0.01)
     # 1.1 km of plot and 700 m on each side, at 10 m a pixel.
     assert seen["size"] == pytest.approx((250, 251), abs=3)

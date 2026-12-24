@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from math import cos, radians
+from math import cos, log10, radians
 
 import numpy as np
 import numpy.typing as npt
@@ -419,12 +419,15 @@ def fetch_radar_strength(geojson_geom: dict, *, acquired_at: datetime) -> RadarS
     x, y = np.meshgrid(xs, ys)
     inside = contains_xy(plot, x, y)
     around = ~contains_xy(plot.buffer(_AROUND_FROM_M * metre), x, y)
-    valid = (stack[..., 2] == 1) & (stack[..., 0] > 0) & (stack[..., 1] > 0)
+    # A pixel can be exactly 0: noise removal does that to very weak returns, such
+    # as freshly cut land. Those count, or a cut would hide its own passes.
+    valid = stack[..., 2] == 1
     if not inside.any() or valid[inside].mean() < 0.95 or valid[around].mean() < 0.5:
         return None
 
     def decibels(band: int, where: npt.NDArray[np.bool_]) -> float:
-        return float(10 * np.log10(stack[..., band][where & valid].mean()))
+        power = float(stack[..., band][where & valid].mean())
+        return 10 * log10(max(power, 1e-5))  # at least -50 dB, far below any land
 
     return RadarStrength(
         vh_db=decibels(0, inside),
