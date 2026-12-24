@@ -1,7 +1,7 @@
 """Rate limits, and a way to end a user's earlier sign-ins.
 
 Revision ID: 0006_account_safety
-Revises: 0005_plot_boundary_changed_at
+Revises: plot_sections
 Create Date: 2026-12-24
 """
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0006_account_safety"
-down_revision = "0005_plot_boundary_changed_at"
+down_revision = "plot_sections"
 branch_labels = None
 depends_on = None
 
