@@ -4,8 +4,8 @@ For each active plot on a given date, attempt an S2 pass. If cloud cover
 disqualifies it, fall back to S1. Each image is stored once per plot, dated by
 the day it was taken.
 
-This service is called by the Celery beat scheduler (see app/workers/satellite.py)
-and can also be triggered manually from a management endpoint.
+This service is called every night by app/ingest_satellite.py, and can also run
+from the Celery beat scheduler (see app/workers/satellite.py).
 """
 
 from __future__ import annotations
@@ -20,6 +20,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import log
+
+# Readings point at farms, and saving one fails unless that table is loaded. The
+# web app loads it through its routers; the nightly job and worker do not.
+from app.domains.farms import models as _farms  # noqa: F401
 from app.domains.plots.models import Plot
 from app.domains.satellite import indices, sentinel_hub_client
 from app.domains.satellite.models import SatelliteObservation, SatelliteSource

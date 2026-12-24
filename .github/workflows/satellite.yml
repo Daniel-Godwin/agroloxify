@@ -1,0 +1,58 @@
+name: Nightly satellite readings
+
+on:
+  schedule:
+    # 03:17 UTC, 04:17 in Nigeria. Off the full hour, when GitHub is busiest.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: How many days back to check (1 to 90)
+        default: "7"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: satellite
+
+jobs:
+  ingest:
+    name: Collect and save new readings
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: pip install -e .
+      - name: Check that the secrets are set
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SH_CLIENT_ID: ${{ secrets.SH_CLIENT_ID }}
+          SH_CLIENT_SECRET: ${{ secrets.SH_CLIENT_SECRET }}
+        run: |
+          missing=0
+          for name in DATABASE_URL SH_CLIENT_ID SH_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set."
+              missing=1
+            fi
+          done
+          exit $missing
+      - name: Collect readings
+        env:
+          APP_ENV: production
+          # Needed for the app to load, but not used by this job.
+          APP_SECRET_KEY: not-used-by-the-satellite-job-0000000000
+          DATABASE_URL_SYNC: postgresql+psycopg://unused:unused@localhost/unused
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SH_PROVIDER: copernicus
+          SH_CLIENT_ID: ${{ secrets.SH_CLIENT_ID }}
+          SH_CLIENT_SECRET: ${{ secrets.SH_CLIENT_SECRET }}
+          DAYS: ${{ inputs.days || '7' }}
+        run: python -m app.ingest_satellite --days "$DAYS"

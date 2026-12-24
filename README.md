@@ -69,6 +69,10 @@ uvicorn app.main:app --reload
 celery -A app.workers.celery_app worker -B --loglevel=info
 ```
 
+## Nightly satellite readings
+
+`.github/workflows/satellite.yml` runs `python -m app.ingest_satellite` every night on GitHub Actions and saves new readings to the live database, so the Celery worker and Redis do not need to be hosted. It needs three repository secrets: `DATABASE_URL`, `SH_CLIENT_ID` and `SH_CLIENT_SECRET`. To run it by hand, open Actions, "Nightly satellite readings", "Run workflow".
+
 ## MVP scope (per Volume 0, §5.1)
 
 Three-week sprint. Do not extend beyond this without documenting in Volume 1.
