@@ -5,12 +5,14 @@ import { z } from "zod";
 
 import { PlotOut, UserOut } from "./api-schemas";
 import { BackendCallError, callBackend } from "./backend-client";
-import { getAccessToken } from "./session";
+import { getAccessToken, signInPath } from "./session";
 
 /** Sends anyone who may not change plots, or has no farm yet, elsewhere. */
-export async function loadPlotsToManage(): Promise<PlotOut[]> {
+export async function loadPlotsToManage(
+  returnTo: string,
+): Promise<PlotOut[]> {
   const token = await getAccessToken();
-  if (!token) redirect("/login");
+  if (!token) redirect(await signInPath(returnTo));
 
   let user: UserOut;
   let plots: PlotOut[] = [];
@@ -25,7 +27,7 @@ export async function loadPlotsToManage(): Promise<PlotOut[]> {
     }
   } catch (error) {
     if (error instanceof BackendCallError && error.status === 401) {
-      redirect("/login");
+      redirect(await signInPath(returnTo));
     }
     throw error;
   }

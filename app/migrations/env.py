@@ -14,6 +14,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.core.config import settings
+from app.core import rate_limit as _rate_limit  # noqa: F401
 from app.core.db import Base
 
 # Import every domain's models so their tables show up in Base.metadata

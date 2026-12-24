@@ -23,9 +23,17 @@ interface Props {
   name: string;
   boundary: PlotOut["boundary"];
   approximate: boolean;
+  sections?: { label: string; boundary: PlotOut["boundary"] }[];
 }
 
-export function PlotMap({ name, boundary, approximate }: Props) {
+const NO_SECTIONS: NonNullable<Props["sections"]> = [];
+
+export function PlotMap({
+  name,
+  boundary,
+  approximate,
+  sections = NO_SECTIONS,
+}: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
 
@@ -58,6 +66,19 @@ export function PlotMap({ name, boundary, approximate }: Props) {
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
         map.addControl(new maplibregl.ScaleControl(), "top-left");
 
+        for (const { label, boundary } of sections) {
+          const ring = boundary.coordinates[0].slice(0, -1);
+          const middle = (axis: 0 | 1) =>
+            ring.reduce((sum, corner) => sum + corner[axis], 0) / ring.length;
+          const element = document.createElement("span");
+          element.textContent = label;
+          element.className =
+            "rounded bg-white/85 px-1.5 py-0.5 text-xs font-medium text-slate-900";
+          new maplibregl.Marker({ element })
+            .setLngLat([middle(0), middle(1)])
+            .addTo(map);
+        }
+
         let styled = false;
         map.on("error", (event) => {
           console.warn("Map error", event.error);
@@ -85,6 +106,23 @@ export function PlotMap({ name, boundary, approximate }: Props) {
               ...(approximate ? { "line-dasharray": [2, 1.5] } : {}),
             },
           });
+          map.addSource("sections", {
+            type: "geojson",
+            data: {
+              type: "FeatureCollection",
+              features: sections.map(({ boundary }) => ({
+                type: "Feature",
+                properties: {},
+                geometry: boundary,
+              })),
+            },
+          });
+          map.addLayer({
+            id: "section-outlines",
+            type: "line",
+            source: "sections",
+            paint: { "line-color": "#008a17", "line-width": 1.5 },
+          });
         });
       })
       .catch(() => {
@@ -95,7 +133,7 @@ export function PlotMap({ name, boundary, approximate }: Props) {
       cancelled = true;
       remove?.();
     };
-  }, [boundary, approximate]);
+  }, [boundary, approximate, sections]);
 
   if (failed) {
     return (

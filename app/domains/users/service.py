@@ -41,6 +41,9 @@ from app.domains.users.schemas import (
     UserUpdate,
 )
 
+# Checked when no user matches, so that a miss takes as long as a wrong password.
+_NO_USER_HASH = hash_password("no such user")
+
 
 class UserService:
     def __init__(self, session: AsyncSession) -> None:
@@ -112,48 +115,47 @@ class UserService:
 
     async def login(self, *, identifier: str, password: str) -> TokenPair:
         user = await self.repo.get_by_identifier(identifier)
-        if user is None or not user.is_active:
-            # Deliberate: same error message regardless of which check failed,
-            # so we don't leak which identifiers exist.
-            raise AuthenticationError("Invalid credentials")
-        if not verify_password(password, user.password_hash):
+        # Same message and same work whichever check fails, so neither the reply
+        # nor its timing shows which identifiers exist.
+        matches = verify_password(password, user.password_hash if user else _NO_USER_HASH)
+        if user is None or not user.is_active or not matches:
             raise AuthenticationError("Invalid credentials")
 
         return TokenPair(
-            access_token=create_access_token(
-                user_id=user.id, farm_id=user.farm_id, role=str(user.role)
+            access_token=self._access_token(user),
+            refresh_token=create_refresh_token(
+                user_id=user.id, token_version=user.token_version
             ),
-            refresh_token=create_refresh_token(user_id=user.id),
         )
 
     async def refresh(self, *, refresh_token: str) -> AccessTokenOnly:
         payload = decode_token(refresh_token)
         if payload.get("typ") != "refresh":
             raise AuthenticationError("Not a refresh token")
-
-        user_id = UUID(payload["sub"])
-        user = await self.repo.get(user_id)
-        if user is None or not user.is_active:
-            raise AuthenticationError("Account no longer valid")
-
-        return AccessTokenOnly(
-            access_token=create_access_token(
-                user_id=user.id, farm_id=user.farm_id, role=str(user.role)
-            )
+        return await self.reissue_access_token(
+            user_id=UUID(payload["sub"]), token_version=payload.get("ver", 0)
         )
 
-    async def reissue_access_token(self, *, user_id: UUID) -> AccessTokenOnly:
+    async def reissue_access_token(
+        self, *, user_id: UUID, token_version: int
+    ) -> AccessTokenOnly:
         """Issue a fresh access token for the current user, reflecting any
         changes to farm binding, role, or active status. Callers use this after
         creating a farm so the new farm_id claim shows up without a full
-        logout/login cycle."""
+        logout/login cycle. Refused for tokens from before the user's sign-ins
+        were ended."""
         user = await self.repo.get(user_id)
-        if user is None or not user.is_active:
-            raise AuthenticationError("Account no longer valid")
-        return AccessTokenOnly(
-            access_token=create_access_token(
-                user_id=user.id, farm_id=user.farm_id, role=str(user.role)
-            )
+        if user is None or not user.is_active or user.token_version != token_version:
+            raise AuthenticationError("Sign in again")
+        return AccessTokenOnly(access_token=self._access_token(user))
+
+    @staticmethod
+    def _access_token(user: User) -> str:
+        return create_access_token(
+            user_id=user.id,
+            farm_id=user.farm_id,
+            role=str(user.role),
+            token_version=user.token_version,
         )
 
     # ---------- read / update ----------

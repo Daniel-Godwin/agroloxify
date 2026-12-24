@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -34,7 +34,7 @@ PLOT = uuid4()
 
 def _plot(boundary: object) -> SimpleNamespace:
     return SimpleNamespace(
-        id=PLOT, farm_id=FARM, name="Main plot", crop="rice", planted_at=None, active=True,
+        id=PLOT, farm_id=FARM, part_of_id=None, name="Main plot", crop="rice", planted_at=None, active=True,
         area_ha=2.5, boundary=boundary, boundary_is_approximate=True,
         boundary_changed_at=datetime(2026, 12, 24, tzinfo=UTC),
     )
@@ -74,6 +74,20 @@ def client(monkeypatch: pytest.MonkeyPatch):
             for day in (23, 25)
         ]
 
+    async def radar(self, *, plot_id: UUID, farm_id: UUID):
+        # Every 6 days from two angles. Cut after the 6th pass. The first pass was
+        # measured on an earlier outline, and would hide the fall if it counted.
+        first = datetime(2026, 2, 1, 17, 21, tzinfo=UTC)
+        return [
+            SimpleNamespace(
+                acquired_at=first + timedelta(days=6 * i, minutes=8 * (i % 2)),
+                vh_db=-14.0 if i < 6 else -17.0, around_vh_db=-15.0,
+                updated_at=datetime(2026, 12, 25 if i else 23, tzinfo=UTC),
+            )
+            for i in range(12)
+        ]
+
+    monkeypatch.setattr(SatelliteRepository, "list_radar_passes", radar)
     monkeypatch.setattr(PlotService, "get", get)
     monkeypatch.setattr(SatelliteRepository, "list_for_plot", rows)
     app.dependency_overrides[get_session] = lambda: None
@@ -93,7 +107,13 @@ async def test_owner_reads_their_plot_history(client: httpx.AsyncClient) -> None
     assert [o["on_earlier_outline"] for o in r.json()] == [True, False]
 
 
-async def test_other_farms_and_strangers_are_refused(client: httpx.AsyncClient) -> None:
-    url = f"/api/v1/plots/{PLOT}/observations"
+async def test_owner_reads_possible_cuts(client: httpx.AsyncClient) -> None:
+    r = await client.get(f"/api/v1/plots/{PLOT}/possible-cuts", headers=_auth(FARM))
+    assert r.json() == [{"after": "2026-03-03", "before": "2026-03-09", "fall_db": 3.0}]
+
+
+@pytest.mark.parametrize("path", ["observations", "possible-cuts"])
+async def test_other_farms_and_strangers_are_refused(client: httpx.AsyncClient, path: str) -> None:
+    url = f"/api/v1/plots/{PLOT}/{path}"
     assert (await client.get(url, headers=_auth(uuid4()))).status_code == 404
     assert (await client.get(url)).status_code == 401

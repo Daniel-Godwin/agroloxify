@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_ttl_min: int = 60
     jwt_refresh_ttl_days: int = 30
+    # Same value as WEB_PROXY_SECRET on the web app. Lets it pass on the visitor's
+    # address for rate limits. Optional; see app/core/rate_limit.py.
+    web_proxy_secret: str = ""
 
     # --- R2 storage ---
     r2_account_id: str = ""

@@ -13,6 +13,9 @@ function required(name: string): string {
 export const config = {
   // Used from Next.js API routes to reach the FastAPI backend.
   backendUrl: required("BACKEND_URL"),
+  // Same value as WEB_PROXY_SECRET on the backend. Optional: without it the
+  // backend cannot tell visitors apart, and its rate limits are looser.
+  webProxySecret: process.env.WEB_PROXY_SECRET ?? "",
 } as const;
 
 // Browser-safe values embedded into the client bundle at build time.

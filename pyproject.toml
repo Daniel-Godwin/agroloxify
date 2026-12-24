@@ -84,3 +84,4 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["real_rate_limits: count in Postgres instead of in memory"]

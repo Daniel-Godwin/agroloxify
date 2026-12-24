@@ -3,7 +3,7 @@ import type { Corner } from "@/lib/geo";
 import { loadPlotsToManage } from "@/lib/load-plots";
 
 export default async function NewPlotPage() {
-  const plots = await loadPlotsToManage();
+  const plots = await loadPlotsToManage("/dashboard/plots/new");
   const start = (plots[0]?.boundary.coordinates[0][0] ?? null) as Corner | null;
 
   return (

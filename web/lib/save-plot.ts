@@ -5,14 +5,14 @@ import { NextResponse } from "next/server";
 
 import { PlotInput, PlotOut } from "./api-schemas";
 import { BackendCallError, callBackend } from "./backend-client";
-import { getAccessToken } from "./session";
+import { getOrRefreshAccessToken } from "./session";
 
 export async function savePlot(
   request: Request,
   method: "POST" | "PATCH",
   path: string,
 ) {
-  const token = await getAccessToken();
+  const token = await getOrRefreshAccessToken();
   if (!token) {
     return NextResponse.json(
       { code: "authentication_error", message: "Not signed in." },

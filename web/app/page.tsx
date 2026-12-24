@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-import { getAccessToken } from "@/lib/session";
+import { getAccessToken, signInPath } from "@/lib/session";
 
 // Traffic cop: authenticated users go to the dashboard, everyone else to login.
 export default async function Home() {
@@ -8,5 +8,5 @@ export default async function Home() {
   if (token) {
     redirect("/dashboard");
   }
-  redirect("/login");
+  redirect(await signInPath("/dashboard"));
 }

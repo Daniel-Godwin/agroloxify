@@ -22,6 +22,7 @@ class CurrentUser:
     id: UUID
     farm_id: UUID | None
     role: str  # "owner" | "manager" | "worker"
+    token_version: int = 0
 
     def require_farm(self) -> UUID:
         if self.farm_id is None:
@@ -48,6 +49,7 @@ async def resolve_current_user(
         id=UUID(payload["sub"]),
         farm_id=UUID(payload["farm_id"]) if payload.get("farm_id") else None,
         role=payload["role"],
+        token_version=payload.get("ver", 0),
     )
 
 

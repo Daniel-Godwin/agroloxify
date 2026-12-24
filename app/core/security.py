@@ -53,6 +53,7 @@ def create_access_token(
     user_id: UUID,
     farm_id: UUID | None,
     role: str,
+    token_version: int = 0,
     ttl_minutes: int | None = None,
 ) -> str:
     now = datetime.now(UTC)
@@ -61,6 +62,7 @@ def create_access_token(
         "sub": str(user_id),
         "farm_id": str(farm_id) if farm_id else None,
         "role": role,
+        "ver": token_version,
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),
         "typ": "access",
@@ -68,11 +70,12 @@ def create_access_token(
     return jwt.encode(payload, settings.app_secret_key, algorithm=settings.jwt_algorithm)
 
 
-def create_refresh_token(*, user_id: UUID) -> str:
+def create_refresh_token(*, user_id: UUID, token_version: int = 0) -> str:
     now = datetime.now(UTC)
     exp = now + timedelta(days=settings.jwt_refresh_ttl_days)
     payload = {
         "sub": str(user_id),
+        "ver": token_version,
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),
         "typ": "refresh",

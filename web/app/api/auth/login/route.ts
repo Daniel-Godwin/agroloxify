@@ -1,6 +1,6 @@
 // Server-side login proxy.
 // The browser POSTs credentials to this route; we forward them to the
-// FastAPI backend, then set the returned JWT as an httpOnly cookie.
+// FastAPI backend, then set the returned JWTs as httpOnly cookies.
 // The browser never sees or touches the token directly.
 
 import { NextResponse } from "next/server";
@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { LoginResponse } from "@/lib/api-schemas";
 import { BackendCallError, callBackend } from "@/lib/backend-client";
-import { setAccessTokenCookie } from "@/lib/session";
+import { startSession } from "@/lib/session";
 
 const LoginRequest = z.object({
   identifier: z.string().min(1),
@@ -30,10 +30,11 @@ export async function POST(request: Request) {
     const backendResponse = await callBackend<unknown>("/api/v1/auth/login", {
       method: "POST",
       body: { identifier: parsed.identifier, password: parsed.password },
+      visitor: request,
     });
 
     const tokens = LoginResponse.parse(backendResponse);
-    await setAccessTokenCookie(tokens.access_token);
+    await startSession(tokens);
 
     return NextResponse.json({ ok: true });
   } catch (error) {

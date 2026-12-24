@@ -70,6 +70,8 @@ export type FarmOut = z.infer<typeof FarmOut>;
 export const PlotOut = z.object({
   id: z.string(),
   farm_id: z.string(),
+  // The plot this one is a section of. Missing until the API that sends it is deployed.
+  part_of_id: z.string().nullable().default(null),
   name: z.string(),
   crop: z.string().nullable(),
   planted_at: z.string().nullable(),
@@ -107,6 +109,14 @@ export const ObservationOut = z.object({
   on_earlier_outline: z.boolean().default(false),
 });
 export type ObservationOut = z.infer<typeof ObservationOut>;
+
+// A sudden radar drop between two days. May be a harvest, but is not confirmed.
+export const PossibleCutOut = z.object({
+  after: z.string(),
+  before: z.string(),
+  fall_db: z.number(),
+});
+export type PossibleCutOut = z.infer<typeof PossibleCutOut>;
 
 // --- Backend error format ---
 
